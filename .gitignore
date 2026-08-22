@@ -1,0 +1,30 @@
+# Claude Code
+.claude/settings.local.json
+.claude/.stop-hook-ran
+.claude/.last-prompt
+.claude/hooks.log
+
+# Gradle / Java
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+*.class
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# Entorno y secretos
+.env
+.env.*
+*.pem
+*.p12
+
+# SO
+Thumbs.db
+.DS_Store

@@ -1,0 +1,71 @@
+name: Bug
+description: Algo no se comporta como debería
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - order-service
+        - inventory-service
+        - payment-service
+        - notification-service
+        - common-messaging (outbox / idempotencia / retry)
+        - common-events (contratos)
+        - infraestructura (Docker, RabbitMQ, Postgres)
+        - build / CI
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduccion
+    attributes:
+      label: Cómo reproducirlo
+      description: Pasos exactos, con los comandos.
+      placeholder: |
+        1. docker compose -f infra/docker-compose.yml up -d
+        2. POST /api/v1/orders con totalAmount 100.13
+        3. Esperar 30 s
+    validations:
+      required: true
+
+  - type: textarea
+    id: esperado-vs-real
+    attributes:
+      label: Esperado vs. real
+      placeholder: |
+        Esperado: la orden queda CANCELLED y el stock vuelve a 50.
+        Real: queda en COMPENSATING y el stock sigue en 49.
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidencia
+    attributes:
+      label: Evidencia recogida
+      description: |
+        Para problemas de mensajería, el checklist del subagente `messaging-debugger`:
+        estado del outbox, bindings, profundidad de colas, DLQ, processed_message, traza en Jaeger.
+      placeholder: |
+        SELECT ... FROM outbox_event → 1 fila con published_at NULL y attempts=3
+        /api/queues → q.inventory.order-created tiene consumers=0
+      value: |
+        - outbox_event:
+        - bindings:
+        - profundidad de colas:
+        - DLQ y headers:
+        - processed_message:
+        - traza en Jaeger:
+    validations:
+      required: true
+
+  - type: input
+    id: test
+    attributes:
+      label: Test que debería haberlo cazado
+      description: Si no existe, este bug se arregla escribiéndolo primero.
+      placeholder: "CompensationTest — no cubría el caso de reserva parcial"
+    validations:
+      required: true

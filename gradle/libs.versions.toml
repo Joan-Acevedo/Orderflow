@@ -1,0 +1,27 @@
+# Version catalog: única fuente de verdad para versiones.
+#
+# Regla del repo: si el BOM de Spring Boot ya gestiona la versión de una librería
+# (JUnit, AssertJ, Jackson, Flyway, Testcontainers, Micrometer, …) NO se declara aquí.
+# Solo se declara lo que el BOM no cubre, o lo que queremos fijar a una versión distinta
+# de forma consciente y justificada.
+
+[versions]
+# Spring Boot 3.5.16 (LTS de la línea 3.5). Decisión y alternativas en docs/adr/ADR-000.
+# Su plugin de Gradle soporta Gradle 7.6.4+ u 8.4+ — por eso el wrapper está en 8.14.5 y no en 9.x.
+springBoot = "3.5.16"
+
+# Plugin de formato (se resuelve en buildSrc, no en los módulos)
+spotless = "8.10.0"
+
+[libraries]
+# BOM de Spring Boot: gestiona las versiones de todo el ecosistema.
+spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
+
+# Las librerías concretas se añaden aquí a medida que los sprints las necesiten:
+#   Sprint 1 → json-schema-validator (contratos de evento)
+#   Sprint 2 → awaitility (ya viene en el BOM), archunit
+#   Sprint 3 → resilience4j, shedlock
+#   Sprint 4 → micrometer-tracing-bridge-otel, opentelemetry-exporter-otlp (vienen en el BOM)
+
+[plugins]
+spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }
