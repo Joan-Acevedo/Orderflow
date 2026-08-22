@@ -1,0 +1,60 @@
+name: Tarea de sprint
+description: Una tarea del backlog de docs/PLAN.md §10
+title: "<sprint>.<n> — "
+labels: ["tarea"]
+body:
+  - type: input
+    id: tarea
+    attributes:
+      label: Tarea del plan
+      description: Identificador de docs/PLAN.md §10
+      placeholder: "2.2 — inventory-service: consumidor de order.created.v1"
+    validations:
+      required: true
+
+  - type: input
+    id: requisitos
+    attributes:
+      label: Requisitos que atiende
+      placeholder: "RF-04, RNF-02"
+    validations:
+      required: true
+
+  - type: input
+    id: estimacion
+    attributes:
+      label: Estimación (horas)
+      placeholder: "3.5"
+    validations:
+      required: true
+
+  - type: textarea
+    id: alcance
+    attributes:
+      label: Alcance
+      description: Qué entra. Y sobre todo, qué NO entra.
+      placeholder: |
+        Entra: listener, reserva de stock, evento de salida vía outbox, test de integración.
+        No entra: liberación de stock (eso es la tarea 3.6).
+    validations:
+      required: true
+
+  - type: textarea
+    id: definicion-de-hecho
+    attributes:
+      label: Definición de hecho
+      description: El criterio observable. Un comando y su resultado esperado.
+      placeholder: |
+        - ./gradlew :services:inventory-service:test pasa en verde
+        - Existe un test que falla si se quita el IdempotentHandler
+        - El evento inventory.reserved.v1 valida contra su JSON Schema
+    validations:
+      required: true
+
+  - type: textarea
+    id: decisiones
+    attributes:
+      label: Decisiones con alternativas reales
+      description: Si hay alguna, se escribe el ADR ANTES de implementar. Si no hay, pon "ninguna".
+    validations:
+      required: true

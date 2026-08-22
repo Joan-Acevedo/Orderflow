@@ -1,0 +1,45 @@
+version: 2
+
+updates:
+  # Dependencias Java del monorepo. Dependabot lee el version catalog
+  # (gradle/libs.versions.toml) y los build.gradle.kts de los 7 módulos.
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: America/Bogota
+    open-pull-requests-limit: 5
+    labels: ["dependencias"]
+    commit-message:
+      prefix: "chore"
+      include: scope
+    groups:
+      # Un solo PR para todo el ecosistema de Spring: sus versiones van acopladas
+      # por el BOM, y actualizarlas por separado genera PRs que se pisan entre sí.
+      spring:
+        patterns:
+          - "org.springframework*"
+          - "io.spring*"
+      testing:
+        patterns:
+          - "org.junit*"
+          - "org.testcontainers*"
+          - "org.assertj*"
+          - "org.awaitility*"
+          - "org.mockito*"
+    ignore:
+      # El salto a Spring Boot 4 es una migración con ADR, no un bump automático.
+      # Ver docs/adr/ADR-000. Dependabot sí propondrá los parches de la línea 3.5.
+      - dependency-name: "org.springframework.boot*"
+        update-types: ["version-update:semver-major"]
+
+  # Acciones de los workflows de CI (llegan en la tarea 1.9 del plan).
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    labels: ["dependencias", "ci"]
+    commit-message:
+      prefix: "chore"
