@@ -4,8 +4,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Plan de desarrollo y backlog
-    url: https://github.com/Joan-Acevedo/orderflow/blob/main/docs/PLAN.md
+    url: https://github.com/Joan-Acevedo/Orderflow/blob/main/docs/PLAN.md
     about: Antes de abrir una tarea, mira si ya está en el backlog del sprint (§10).
   - name: Decisiones de arquitectura (ADRs)
-    url: https://github.com/Joan-Acevedo/orderflow/tree/main/docs/adr
+    url: https://github.com/Joan-Acevedo/Orderflow/tree/main/docs/adr
     about: Si tu propuesta cambia una decisión ya tomada, empieza por el ADR que la registra.
