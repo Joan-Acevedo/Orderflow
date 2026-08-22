@@ -23,6 +23,11 @@ const atStart = (body) => new RegExp(START + body);
 const FORBIDDEN = [
   [atStart(String.raw`git\s+push\s+[^|;&]*--force`), "No se fuerza el push en este repo. Haz un commit nuevo encima."],
   [atStart(String.raw`git\s+commit\s+[^|;&]*--no-verify`), "No se saltan los hooks de commit."],
+  // `main` con lookahead negativo para no bloquear ramas tipo feature/main-refactor
+  [
+    atStart(String.raw`git\s+push\b[^|;&]*\bmain(?![\w/-])`),
+    "Nada se empuja directo a main: rama por tarea y PR. Lo replica el hook de git en tools/git-hooks/pre-push.",
+  ],
   [atStart(String.raw`git\s+reset\s+--hard`), "Reset destructivo. Usa `git stash` o revierte con un commit."],
   [atStart(String.raw`rm\s+-rf\s+(?:/|~|\.\s*$)`), "Comando destructivo sobre una ruta demasiado amplia."],
   [

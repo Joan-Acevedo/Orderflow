@@ -1,0 +1,48 @@
+#!/bin/sh
+# Sustituto local de la protección de rama de GitHub.
+#
+# Por qué existe: en un repo privado con plan Free no hay protected branches ni rulesets,
+# y aunque los hubiera, "require 1 approval" es inútil en un proyecto de una persona porque
+# GitHub no permite aprobar tu propio PR. Así que la regla "nunca commit directo a main"
+# (CLAUDE.md) se aplica aquí, antes de que el push salga de tu máquina.
+#
+# Activación (una sola vez):   git config core.hooksPath tools/git-hooks
+# Desactivación:               git config --unset core.hooksPath
+# Escape puntual:              ALLOW_MAIN_PUSH=1 git push origin main
+#
+# git pasa por stdin una línea por ref:  <local_ref> <local_sha> <remote_ref> <remote_sha>
+
+PROTEGIDA="refs/heads/main"
+ZERO="0000000000000000000000000000000000000000"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$remote_ref" = "$PROTEGIDA" ] || continue
+
+    # Borrado de la rama remota: local_sha viene a cero
+    if [ "$local_sha" = "$ZERO" ]; then
+        echo "pre-push: BLOQUEADO — no se borra la rama main." >&2
+        exit 1
+    fi
+
+    if [ "$ALLOW_MAIN_PUSH" = "1" ]; then
+        echo "pre-push: aviso — push directo a main permitido por ALLOW_MAIN_PUSH=1." >&2
+        continue
+    fi
+
+    rama_actual=$(git rev-parse --abbrev-ref HEAD)
+    echo "" >&2
+    echo "pre-push: BLOQUEADO — push directo a main." >&2
+    echo "" >&2
+    echo "  CLAUDE.md: rama por tarea, PR contra main, nunca commit directo a main." >&2
+    echo "  Estás en: $rama_actual" >&2
+    echo "" >&2
+    echo "  Lo que toca:" >&2
+    echo "    git push -u origin <rama-de-la-tarea>   y abrir el PR en GitHub" >&2
+    echo "" >&2
+    echo "  Si de verdad necesitas saltártelo:" >&2
+    echo "    ALLOW_MAIN_PUSH=1 git push origin main" >&2
+    echo "" >&2
+    exit 1
+done
+
+exit 0

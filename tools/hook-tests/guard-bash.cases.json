@@ -1,0 +1,22 @@
+[
+  { "esperado": "permitir", "cmd": "./gradlew build" },
+  { "esperado": "permitir", "cmd": "docker compose -f infra/docker-compose.yml up -d" },
+  { "esperado": "permitir", "cmd": "git commit -m 'chore: setup'" },
+
+  { "esperado": "permitir", "cmd": "echo 'no uses git push --force nunca'",
+    "nota": "el patrón aparece dentro de una cadena: no es un comando" },
+  { "esperado": "permitir", "cmd": "grep -rn 'docker system prune' docs/",
+    "nota": "mención en una búsqueda, no ejecución" },
+
+  { "esperado": "permitir", "cmd": "git push -u origin chore/sprint-0-fundaciones" },
+  { "esperado": "permitir", "cmd": "git push origin feature/main-refactor",
+    "nota": "la rama contiene 'main' pero no ES main: el lookahead lo distingue" },
+  { "esperado": "bloquear", "cmd": "git push origin main" },
+  { "esperado": "bloquear", "cmd": "git push origin HEAD:main" },
+  { "esperado": "bloquear", "cmd": "git push --force origin main" },
+
+  { "esperado": "bloquear", "cmd": "cd /tmp && git reset --hard HEAD~3" },
+  { "esperado": "bloquear", "cmd": "docker system prune -af" },
+  { "esperado": "bloquear", "cmd": "git commit --no-verify -m x" },
+  { "esperado": "bloquear", "cmd": "mvn test -Dspring.datasource.url=jdbc:h2:mem:t" }
+]

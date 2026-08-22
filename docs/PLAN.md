@@ -641,6 +641,35 @@ Extras: caché de Gradle con `gradle/actions/setup-gradle`, badges de build y co
 
 **Flujo de trabajo (aunque trabajes solo):** rama por tarea (`feat/outbox-publisher`), commits convencionales (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`), PR contra `main`, CI verde, *squash merge*. Quien revise tu portafolio mira el historial de PRs: es evidencia de proceso.
 
+### 9.1 Protección de `main` sin plan de pago (decidido el 2026-08-22)
+
+El repo es **privado con plan Free**: no hay *protected branches* ni *rulesets*. Y aunque los
+hubiera, `require approvals: 1` sería inservible, porque
+[GitHub no permite aprobar tu propio PR](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews).
+En un proyecto de una sola persona, el revisor **es el CI**, no una persona.
+
+La regla se aplica entonces en local, en dos capas:
+
+| Capa | Pieza | Qué bloquea |
+|---|---|---|
+| git | `tools/git-hooks/pre-push` | cualquier push a `main` y el borrado de la rama, antes de salir de la máquina. Escape explícito: `ALLOW_MAIN_PUSH=1` |
+| agente | regla en `.claude/hooks/guard-bash.mjs` | que Claude proponga un `git push … main` |
+
+Activación (una vez): `git config core.hooksPath tools/git-hooks`.
+Pruebas de los hooks: `node tools/hook-tests/run.mjs`.
+
+**Cuando el repo se haga público** (Sprint 4, al publicar el portafolio) se activa la protección
+real de GitHub, que en repos públicos es gratis, con esta configuración:
+*Require a pull request before merging* con **0 aprobaciones**, *Require status checks to pass*
+(los jobs de CI de la tarea 1.9) y *Require linear history*. Ahí el CI pasa a ser el guardián y los
+hooks locales quedan como segunda red.
+
+**Dato de coste que pesa en cuándo hacerlo público:** GitHub Actions es
+[gratis e ilimitado en repos públicos](https://docs.github.com/en/billing/concepts/product-billing/github-actions),
+y en privados el plan Free da **2.000 minutos/mes**. El CI de este proyecto levanta Postgres y
+RabbitMQ con Testcontainers y corre tests de caos, así que consume minutos rápido. Si el presupuesto
+aprieta, la salida es hacer público el repo antes de lo previsto, no recortar el CI.
+
 **Despliegue — decisión de alcance:** 4 servicios + RabbitMQ + Postgres no caben cómodamente en un free tier, y OrderFlow no necesita URL pública (a diferencia de Reservo, que sí). Se entrega en su lugar: `docker compose up` de un comando, `tools/demo/demo.sh`, un GIF de la terminal y el video de Jaeger. Se documenta la decisión y el coste estimado si se quisiera desplegar (~5–10 USD/mes en Fly.io). Ahorra ~6 h que se invierten en observabilidad, que luce mucho más.
 
 ---
