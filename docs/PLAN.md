@@ -660,7 +660,12 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | 0.5 | Plantilla de ADR y `ADR-000` (versión de Spring Boot) | 0.5 |
 | 0.6 | Plantilla de PR y de issue, `dependabot.yml` | 0.7 |
 
-**DoD:** `./gradlew build` verde en un proyecto vacío, CI corriendo, agente configurado.
+**DoD:** `./gradlew build` verde en un proyecto vacío y agente configurado.
+
+> El workflow de CI **no** entra en el Sprint 0: es la tarea 1.9. Decidido el 2026-08-22 para no
+> mezclar la instalación de la herramienta con la del pipeline. Consecuencia asumida: hasta 1.9,
+> el checkbox "CI verde" de la plantilla de PR y el ecosistema `github-actions` de `dependabot.yml`
+> no tienen nada que validar.
 
 ---
 
@@ -793,6 +798,10 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 - [ ] `docker compose up` levanta todo y `tools/demo/demo.sh` corre los 4 flujos
 - [ ] CI verde con los 5 jobs, badges en el README
 - [ ] README en inglés que abre con el problema, no con el stack
+- [ ] **Traducción a inglés de los ADRs y de las plantillas de PR/issue.** Decisión del 2026-08-22:
+      se construye todo en español (es más rápido razonar en tu idioma y evita traducir dos veces
+      lo que va a cambiar) y se traduce en una sola pasada aquí, en el Sprint 4, junto con el README.
+      `docs/PLAN.md` y `docs/AGENTS.md` se quedan en español: son documentos de trabajo, no producto.
 - [ ] Diagrama C4 nivel 2 + 2 diagramas de secuencia en Mermaid
 - [ ] Tabla explícita de garantías: *at-least-once*, idempotencia, consistencia eventual acotada, y **lo que el sistema NO garantiza**
 - [ ] Sección "how I broke it": el commit con la implementación ingenua que sí duplica el efecto
