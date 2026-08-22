@@ -15,20 +15,37 @@
 PROTEGIDA="refs/heads/main"
 ZERO="0000000000000000000000000000000000000000"
 
+# Deja rastro de cada invocación en el mismo log que los hooks del agente.
+# Sin esto no hay forma de distinguir "el hook permitió el push" de
+# "git nunca llamó al hook", que son dos cosas muy distintas.
+registrar() {
+    printf '%s\tgit/pre-push\t%s\t%s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$1" "$2" >> .claude/hooks.log 2>/dev/null || true
+}
+
+invocado=0
+
 while read -r local_ref local_sha remote_ref remote_sha; do
-    [ "$remote_ref" = "$PROTEGIDA" ] || continue
+    invocado=1
+    if [ "$remote_ref" != "$PROTEGIDA" ]; then
+        registrar "allow" "$remote_ref"
+        continue
+    fi
 
     # Borrado de la rama remota: local_sha viene a cero
     if [ "$local_sha" = "$ZERO" ]; then
+        registrar "deny" "borrado de $remote_ref"
         echo "pre-push: BLOQUEADO — no se borra la rama main." >&2
         exit 1
     fi
 
     if [ "$ALLOW_MAIN_PUSH" = "1" ]; then
+        registrar "warn" "push a $remote_ref permitido por ALLOW_MAIN_PUSH=1"
         echo "pre-push: aviso — push directo a main permitido por ALLOW_MAIN_PUSH=1." >&2
         continue
     fi
 
+    registrar "deny" "push directo a $remote_ref"
     rama_actual=$(git rev-parse --abbrev-ref HEAD)
     echo "" >&2
     echo "pre-push: BLOQUEADO — push directo a main." >&2
@@ -45,4 +62,5 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     exit 1
 done
 
+[ "$invocado" = "1" ] || registrar "ok" "invocado sin refs"
 exit 0

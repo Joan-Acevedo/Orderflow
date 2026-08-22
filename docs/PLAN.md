@@ -658,6 +658,26 @@ La regla se aplica entonces en local, en dos capas:
 Activación (una vez): `git config core.hooksPath tools/git-hooks`.
 Pruebas de los hooks: `node tools/hook-tests/run.mjs`.
 
+**Dos formas de que esta protección no se aplique, descubiertas probándola:**
+
+1. **Si no hay nada que empujar, git no llama al hook.** `git push origin main` con la rama al día
+   responde `Everything up-to-date` y termina antes de ejecutar `pre-push`. Un push que no bloquea
+   no prueba que el hook falle: puede que ni se haya invocado. Por eso el hook registra cada
+   invocación en `.claude/hooks.log`, que es lo que distingue "permitió" de "no corrió".
+2. **Un hook versionado desaparece al cambiar a una rama que no lo contiene.** Con
+   `core.hooksPath` apuntando a `tools/git-hooks/`, si haces `checkout` a una rama donde ese
+   directorio no existe, no hay hook. Mientras el Sprint 0 no esté mergeado, `main` **no** tiene el
+   archivo y es justo la rama que se quiere proteger. Se cierra al mergear el PR: desde entonces
+   toda rama desciende de un `main` que ya lo contiene.
+
+**Prueba segura, sin tocar el remoto:**
+
+```bash
+git push --dry-run origin HEAD:main    # debe salir "pre-push: BLOQUEADO"
+```
+
+`--dry-run` sí ejecuta `pre-push`, y no modifica nada aunque el hook dejara pasar.
+
 **Cuando el repo se haga público** (Sprint 4, al publicar el portafolio) se activa la protección
 real de GitHub, que en repos públicos es gratis, con esta configuración:
 *Require a pull request before merging* con **0 aprobaciones**, *Require status checks to pass*
