@@ -11,7 +11,10 @@ updates:
       time: "07:00"
       timezone: America/Bogota
     open-pull-requests-limit: 5
-    labels: ["dependencias"]
+    # Solo `dependencies`: es una de las etiquetas que Dependabot crea por sí mismo.
+    # Una etiqueta personalizada que no exista en el repo hace fallar la configuración,
+    # porque Dependabot no las crea (solo aplica las que ya están).
+    labels: ["dependencies"]
     commit-message:
       prefix: "chore"
       include: scope
@@ -35,11 +38,21 @@ updates:
       - dependency-name: "org.springframework.boot*"
         update-types: ["version-update:semver-major"]
 
+      # El wrapper NO sube a Gradle 9: el plugin de Boot 3.5 solo soporta 7.6.4+ u 8.4+
+      # (ADR-000). Dependabot propuso este salto en el PR #2 y hubo que rechazarlo.
+      # Los parches y minors de la línea 8.x sí se aceptan.
+      # Se listan dos nombres porque el que usa Dependabot para el wrapper es
+      # `gradle-wrapper` (así lo tituló el PR #2); `gradle` va por si acaso y no estorba.
+      - dependency-name: "gradle-wrapper"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "gradle"
+        update-types: ["version-update:semver-major"]
+
   # Acciones de los workflows de CI (llegan en la tarea 1.9 del plan).
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: monthly
-    labels: ["dependencias", "ci"]
+    labels: ["dependencies"]
     commit-message:
       prefix: "chore"

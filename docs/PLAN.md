@@ -66,7 +66,8 @@ El wrapper se instaló verificando el SHA-256 del `gradle-wrapper.jar` contra el
 - [x] Docker 29 + Compose v5 instalados
 - [x] **Docker Desktop arrancado** y verificado con `docker run --rm hello-world` (tarea 0.1)
 - [ ] `gh` CLI (opcional, para PRs desde terminal) — no está instalado
-- [ ] Repo `orderflow` creado en GitHub y configurado como remoto (parte pendiente de la tarea 0.2)
+- [x] Repo `Joan-Acevedo/Orderflow` creado en GitHub, remoto configurado, Sprint 0 mergeado a `main`
+      vía PR #1 (2026-08-22)
 
 ---
 
