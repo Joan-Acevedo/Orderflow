@@ -22,7 +22,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** RF-01: POST crea la orden en PENDING con el total calculado; GET la devuelve. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        // sin broker en este IT: el mecanismo de publicación tiene sus propios tests
+        properties = "orderflow.outbox.publisher.enabled=false")
 @Testcontainers
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 class OrderControllerIT {

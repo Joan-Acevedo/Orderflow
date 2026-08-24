@@ -3,21 +3,28 @@ package com.orderflow.order.application;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.orderflow.events.Ulid;
+import com.orderflow.events.EventEnvelope;
+import com.orderflow.events.OrderCreatedV1;
+import com.orderflow.messaging.outbox.OutboxAppender;
 import com.orderflow.order.domain.Order;
 import com.orderflow.order.domain.OrderLine;
 
 /**
- * Crea la orden en PENDING. La escritura del evento order.created.v1 en el outbox llega en la
- * tarea 1.6 — nunca se publica directo al broker desde esta transacción (invariante 1).
+ * Crea la orden y escribe order.created.v1 en el outbox EN LA MISMA transacción
+ * (invariante 1): o comitean juntos o no existe ninguno. Publicar al broker es trabajo
+ * del OutboxPublisher, nunca de este método.
  */
 @Service
 public class CreateOrderService {
 
-    private final OrderRepository orderRepository;
+    static final String SOURCE = "/orderflow/order-service";
 
-    public CreateOrderService(OrderRepository orderRepository) {
+    private final OrderRepository orderRepository;
+    private final OutboxAppender outbox;
+
+    public CreateOrderService(OrderRepository orderRepository, OutboxAppender outbox) {
         this.orderRepository = orderRepository;
+        this.outbox = outbox;
     }
 
     @Transactional
@@ -28,9 +35,27 @@ public class CreateOrderService {
                 command.lines().stream()
                         .map(l -> new OrderLine(l.sku(), l.qty(), l.unitPrice()))
                         .toList());
-        // La correlación de la saga nace con la orden (tarea 1.6: pasará a ser el id
-        // del primer evento, que es lo mismo generado en el mismo punto).
-        order.assignCorrelation(Ulid.generate());
-        return orderRepository.save(order);
+
+        EventEnvelope<OrderCreatedV1> envelope = envelop(order);
+        // la correlación de la saga ES el id del primer evento
+        order.assignCorrelation(envelope.correlationId());
+
+        Order saved = orderRepository.save(order);
+        outbox.append(envelope, "order", order.id().toString());
+        return saved;
+    }
+
+    private static EventEnvelope<OrderCreatedV1> envelop(Order order) {
+        OrderCreatedV1 data = new OrderCreatedV1(
+                order.id(),
+                order.customerId(),
+                order.lines().stream()
+                        .map(l -> new OrderCreatedV1.Line(l.sku(), l.qty(), l.unitPrice()))
+                        .toList(),
+                order.totalAmount(),
+                order.currency());
+        // correlationId null → este evento inicia la saga con su propio id; el traceparent
+        // se guarda al restaurar la traza en el Sprint 4 (tarea 4.2)
+        return EventEnvelope.of(SOURCE, "order/" + order.id(), data, null, null, null);
     }
 }

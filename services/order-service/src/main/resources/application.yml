@@ -19,3 +19,19 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  rabbitmq:
+    host: ${ORDERFLOW_RABBITMQ_HOST:localhost}
+    port: ${ORDERFLOW_RABBITMQ_PORT:5672}
+    username: ${ORDERFLOW_RABBITMQ_USER:orderflow}
+    password: ${ORDERFLOW_RABBITMQ_PASS:orderflow-local}
+    # El OutboxPublisher exige confirms: sin ellos no hay evidencia de que el broker
+    # recibió el evento y la fila se marcaría publicada a ciegas.
+    publisher-confirm-type: simple
+
+orderflow:
+  outbox:
+    publisher:
+      enabled: true
+      poll-interval: 200ms
+    exchange: orderflow.events
+    batch-size: 100

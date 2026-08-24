@@ -11,9 +11,13 @@ dependencies {
 
     api(project(":libs:common-events"))
     api("org.springframework.boot:spring-boot-starter-amqp")
-    api("org.springframework.boot:spring-boot-starter-data-jpa")
+    // El outbox es SQL plano vía JdbcTemplate: esta librería no usa JPA a propósito
+    // (menos magia entre el mecanismo y la base).
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("io.micrometer:micrometer-core")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation(project(":libs:common-testing"))
+    testRuntimeOnly("org.postgresql:postgresql")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
