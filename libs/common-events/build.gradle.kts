@@ -14,5 +14,15 @@ dependencies {
 
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.assertj:assertj-core")
+    testImplementation(libs.json.schema.validator)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// ContractComplianceTest valida cada evento emitido contra su schema en /contracts (RNF-09).
+// La ruta viaja por system property para no depender del working directory del runner.
+// Los schemas se declaran como inputs del task: sin esto, editar un contrato dejaría el
+// test en UP-TO-DATE y un contrato roto pasaría el build sin re-ejecutarse.
+tasks.named<Test>("test") {
+    inputs.dir(rootDir.resolve("contracts")).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("orderflow.contracts.dir", rootDir.resolve("contracts").absolutePath)
 }

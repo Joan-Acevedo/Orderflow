@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/inventory.reservation_failed.v1.json",
+  "title": "inventory.reservation_failed.v1",
+  "description": "No se pudo reservar el stock; la saga compensa y la orden se cancela. Emisor: inventory-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "reason", "missing"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "reason": { "type": "string", "enum": ["OUT_OF_STOCK", "UNKNOWN_SKU"] },
+    "missing": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sku", "requested", "available"],
+        "properties": {
+          "sku": { "type": "string", "minLength": 1 },
+          "requested": { "type": "integer", "minimum": 1 },
+          "available": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

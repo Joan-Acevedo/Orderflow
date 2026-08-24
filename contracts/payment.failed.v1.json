@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/payment.failed.v1.json",
+  "title": "payment.failed.v1",
+  "description": "El cobro falló; retriable distingue el fallo transitorio del permanente. La saga compensa. Emisor: payment-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "reason", "retriable"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "reason": { "type": "string", "enum": ["CARD_DECLINED", "INSUFFICIENT_FUNDS", "GATEWAY_TIMEOUT"] },
+    "retriable": { "type": "boolean" }
+  }
+}

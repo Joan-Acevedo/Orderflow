@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/inventory.reserved.v1.json",
+  "title": "inventory.reserved.v1",
+  "description": "El stock de todas las líneas de la orden quedó reservado. Emisor: inventory-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "reservationId", "lines"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "reservationId": { "type": "string", "format": "uuid" },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sku", "qty"],
+        "properties": {
+          "sku": { "type": "string", "minLength": 1 },
+          "qty": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}

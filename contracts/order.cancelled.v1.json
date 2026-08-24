@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/order.cancelled.v1.json",
+  "title": "order.cancelled.v1",
+  "description": "La orden quedó cancelada (fallo de reserva, de pago o timeout de saga). Estado terminal. Emisor: order-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "reason", "cancelledAt"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "reason": { "type": "string", "minLength": 1 },
+    "cancelledAt": { "type": "string", "format": "date-time" }
+  }
+}

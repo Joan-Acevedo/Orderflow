@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/inventory.released.v1.json",
+  "title": "inventory.released.v1",
+  "description": "La reserva de stock quedó liberada (compensación); liberar dos veces es un no-op. Emisor: inventory-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "reservationId", "reason"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "reservationId": { "type": "string", "format": "uuid" },
+    "reason": { "type": "string", "minLength": 1 }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/order.confirmed.v1.json",
+  "title": "order.confirmed.v1",
+  "description": "La saga terminó bien: inventario reservado y pago aceptado. Estado terminal. Emisor: order-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "confirmedAt"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "confirmedAt": { "type": "string", "format": "date-time" }
+  }
+}
