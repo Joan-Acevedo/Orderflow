@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/payment.succeeded.v1.json",
+  "title": "payment.succeeded.v1",
+  "description": "El gateway autorizó el cobro de la orden. Emisor: payment-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "paymentId", "amount", "authorizationCode"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "paymentId": { "type": "string", "format": "uuid" },
+    "amount": { "type": "number", "minimum": 0, "multipleOf": 0.01 },
+    "authorizationCode": { "type": "string", "minLength": 1 }
+  }
+}

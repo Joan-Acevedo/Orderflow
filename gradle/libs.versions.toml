@@ -13,12 +13,16 @@ springBoot = "3.5.16"
 # Plugin de formato (se resuelve en buildSrc, no en los módulos)
 spotless = "8.10.0"
 
+# Validación de los contratos de evento contra JSON Schema (no lo cubre el BOM)
+jsonSchemaValidator = "1.5.6"
+
 [libraries]
 # BOM de Spring Boot: gestiona las versiones de todo el ecosistema.
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
 
+json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "jsonSchemaValidator" }
+
 # Las librerías concretas se añaden aquí a medida que los sprints las necesiten:
-#   Sprint 1 → json-schema-validator (contratos de evento)
 #   Sprint 2 → awaitility (ya viene en el BOM), archunit
 #   Sprint 3 → resilience4j, shedlock
 #   Sprint 4 → micrometer-tracing-bridge-otel, opentelemetry-exporter-otlp (vienen en el BOM)

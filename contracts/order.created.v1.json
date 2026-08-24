@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/order.created.v1.json",
+  "title": "order.created.v1",
+  "description": "Una orden nueva quedó registrada y espera reserva de inventario. Emisor: order-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "customerId", "lines", "totalAmount", "currency"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "customerId": { "type": "string", "format": "uuid" },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sku", "qty", "unitPrice"],
+        "properties": {
+          "sku": { "type": "string", "minLength": 1 },
+          "qty": { "type": "integer", "minimum": 1 },
+          "unitPrice": { "type": "number", "minimum": 0, "multipleOf": 0.01 }
+        }
+      }
+    },
+    "totalAmount": { "type": "number", "minimum": 0, "multipleOf": 0.01 },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+  }
+}
