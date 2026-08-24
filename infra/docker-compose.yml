@@ -1,0 +1,84 @@
+# Infraestructura local de OrderFlow (tarea 1.1, RNF-11).
+#
+#   docker compose -f infra/docker-compose.yml up -d --wait
+#
+# Credenciales: valores de desarrollo por defecto, sobreescribibles por variable de
+# entorno (invariante 9: ningún secreto real se commitea).
+# Todos los puertos se publican solo en 127.0.0.1: nada de esto debe verse desde la LAN.
+
+name: orderflow
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: orderflow-postgres
+    environment:
+      POSTGRES_USER: ${ORDERFLOW_PG_SUPERUSER:-orderflow}
+      POSTGRES_PASSWORD: ${ORDERFLOW_PG_SUPERPASS:-orderflow-local}
+      # Contraseñas de los usuarios por servicio; las consume init-databases.sh
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:-order-local}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:-inventory-local}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment-local}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-notification-local}
+    ports:
+      # 5433 en el host: el 5432 suele estar ocupado por otros proyectos locales.
+      - "127.0.0.1:${ORDERFLOW_PG_PORT:-5433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Solo corre en el PRIMER arranque (initdb). Para re-ejecutarlo: down -v.
+      - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
+    healthcheck:
+      # $$ escapa la interpolación de Compose: la variable la expande el shell del contenedor.
+      # -h 127.0.0.1 fuerza TCP: el servidor TEMPORAL de la fase initdb solo escucha por
+      # socket Unix, así que sin -h el check daría healthy antes de que init-databases.sh
+      # termine de crear las 4 bases.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:4.3-management-alpine
+    container_name: orderflow-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${ORDERFLOW_RABBITMQ_USER:-orderflow}
+      RABBITMQ_DEFAULT_PASS: ${ORDERFLOW_RABBITMQ_PASS:-orderflow-local}
+    ports:
+      - "127.0.0.1:${ORDERFLOW_RABBITMQ_PORT:-5672}:5672" # AMQP
+      - "127.0.0.1:${ORDERFLOW_RABBITMQ_MGMT_PORT:-15672}:15672" # UI de management
+      - "127.0.0.1:${ORDERFLOW_RABBITMQ_PROM_PORT:-15692}:15692" # métricas Prometheus
+    volumes:
+      # Plugins explícitos (management + prometheus): deterministas, no dependen
+      # de los defaults de la imagen.
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      # ping es barato y suficiente para "el nodo responde"; los checks completos
+      # de rabbitmq-diagnostics son caros y no aportan en local.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  jaeger:
+    # jaegertracing/jaeger es el sucesor v2 del all-in-one v1 (deprecado a finales
+    # de 2025): un solo binario con collector OTLP + query UI, storage en memoria.
+    image: jaegertracing/jaeger:2.20.0
+    container_name: orderflow-jaeger
+    ports:
+      - "127.0.0.1:${ORDERFLOW_JAEGER_UI_PORT:-16686}:16686" # UI
+      - "127.0.0.1:${ORDERFLOW_OTLP_GRPC_PORT:-4317}:4317" # OTLP gRPC
+      - "127.0.0.1:${ORDERFLOW_OTLP_HTTP_PORT:-4318}:4318" # OTLP HTTP
+    healthcheck:
+      # 13133 es la extensión healthcheck de la config por defecto de Jaeger v2.
+      test: ["CMD", "wget", "-qO-", "http://localhost:13133/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
