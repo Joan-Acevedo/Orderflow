@@ -11,6 +11,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.TestConstructor;
@@ -45,10 +48,17 @@ class OrderControllerIT {
                                 Map.of("sku", "SKU-2", "qty", 1, "unitPrice", 10.00)));
     }
 
+    // POST con una Idempotency-Key nueva: aquí se prueba el recurso, no la idempotencia
+    // (esa tiene su propio IT).
+    private <T> ResponseEntity<T> post(Map<String, Object> body, Class<T> responseType) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.add("Idempotency-Key", UUID.randomUUID().toString());
+        return http.exchange("/api/v1/orders", HttpMethod.POST, new HttpEntity<>(body, headers), responseType);
+    }
+
     @Test
     void post_conOrdenValida_devuelve201ConPendingYTotalCalculado() {
-        ResponseEntity<OrderResponse> respuesta =
-                http.postForEntity("/api/v1/orders", unaOrdenValida(), OrderResponse.class);
+        ResponseEntity<OrderResponse> respuesta = post(unaOrdenValida(), OrderResponse.class);
 
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(respuesta.getHeaders().getLocation()).isNotNull();
@@ -61,8 +71,7 @@ class OrderControllerIT {
 
     @Test
     void get_deUnaOrdenCreada_devuelveLaMismaOrden() {
-        OrderResponse creada = http.postForEntity("/api/v1/orders", unaOrdenValida(), OrderResponse.class)
-                .getBody();
+        OrderResponse creada = post(unaOrdenValida(), OrderResponse.class).getBody();
 
         ResponseEntity<OrderResponse> respuesta =
                 http.getForEntity("/api/v1/orders/" + creada.id(), OrderResponse.class);
@@ -86,7 +95,7 @@ class OrderControllerIT {
                 "currency", "EUR",
                 "lines", List.of());
 
-        ResponseEntity<String> respuesta = http.postForEntity("/api/v1/orders", sinLineas, String.class);
+        ResponseEntity<String> respuesta = post(sinLineas, String.class);
 
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
@@ -98,7 +107,7 @@ class OrderControllerIT {
                 "currency", "EUR",
                 "lines", List.of(Map.of("sku", "SKU-1", "qty", -1, "unitPrice", 5.00)));
 
-        ResponseEntity<String> respuesta = http.postForEntity("/api/v1/orders", qtyNegativo, String.class);
+        ResponseEntity<String> respuesta = post(qtyNegativo, String.class);
 
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
@@ -110,7 +119,7 @@ class OrderControllerIT {
                 "currency", "eur",
                 "lines", List.of(Map.of("sku", "SKU-1", "qty", 1, "unitPrice", 5.00)));
 
-        ResponseEntity<String> respuesta = http.postForEntity("/api/v1/orders", monedaMala, String.class);
+        ResponseEntity<String> respuesta = post(monedaMala, String.class);
 
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
