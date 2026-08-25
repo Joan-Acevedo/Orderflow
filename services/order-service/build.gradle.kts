@@ -9,6 +9,7 @@ dependencies {
     testImplementation(bom)
 
     implementation(project(":libs:common-events"))
+    implementation(project(":libs:common-messaging"))
 
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-validation")
