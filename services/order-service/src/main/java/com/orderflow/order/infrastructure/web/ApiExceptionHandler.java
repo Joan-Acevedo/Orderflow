@@ -19,6 +19,11 @@ public class ApiExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
     }
 
+    @ExceptionHandler(IdempotencyKeyConflictException.class)
+    public ProblemDetail idempotencyKeyConflict(IdempotencyKeyConflictException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
+    }
+
     // Sin handler genérico de IllegalArgumentException a propósito: el bean validation ya
     // cubre toda entrada del cliente; si el dominio lanza, es un bug y debe verse como 500.
 }
