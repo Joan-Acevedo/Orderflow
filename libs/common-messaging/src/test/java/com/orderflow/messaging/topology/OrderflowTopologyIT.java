@@ -3,6 +3,7 @@ package com.orderflow.messaging.topology;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -10,16 +11,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.amqp.AmqpIOException;
+import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.TestConstructor;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.RabbitMQContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+
+import com.orderflow.testing.AbstractIntegrationTest;
 
 /**
  * La topología se declara sola al arrancar y los bindings enrutan lo que dice §2.5.
@@ -28,17 +27,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * no llega". Este test publica con cada routing key real y comprueba dónde aterriza.
  */
 @SpringBootTest(properties = {"spring.sql.init.mode=always", "orderflow.outbox.publisher.enabled=false"})
-@Testcontainers
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-class OrderflowTopologyIT {
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine");
-
-    @Container
-    @ServiceConnection
-    static RabbitMQContainer rabbitmq = new RabbitMQContainer("rabbitmq:4.3-management-alpine");
+class OrderflowTopologyIT extends AbstractIntegrationTest {
 
     private static final List<String> COLAS_DE_TRABAJO = List.of(
             OrderflowTopology.QUEUE_INVENTORY_ORDER_CREATED,
@@ -98,20 +88,37 @@ class OrderflowTopologyIT {
 
     @ParameterizedTest
     @CsvSource({
+        // ajena, cola, y una routing key que SÍ está bindeada a esa cola (el centinela)
         // inventory solo reserva y compensa: no le interesa el resto del ciclo de la orden
-        "order.confirmed.v1,    q.inventory.order-created",
-        "inventory.reserved.v1, q.inventory.order-created",
+        "order.confirmed.v1,    q.inventory.order-created,    order.created.v1",
+        "inventory.reserved.v1, q.inventory.order-created,    order.created.v1",
         // payment arranca solo con la reserva confirmada
-        "order.created.v1,      q.payment.inventory-reserved",
-        "payment.succeeded.v1,  q.payment.inventory-reserved",
+        "order.created.v1,      q.payment.inventory-reserved, inventory.reserved.v1",
+        "payment.succeeded.v1,  q.payment.inventory-reserved, inventory.reserved.v1",
         // la saga agrega inventory.* y payment.*, no sus propios eventos de orden
-        "order.created.v1,      q.order.saga",
+        "order.created.v1,      q.order.saga,                 payment.succeeded.v1",
     })
-    void publicar_conUnaRoutingKeyAjena_noLlegaAEsaCola(String routingKey, String colaAjena) {
-        rabbit.convertAndSend(OrderflowTopology.EXCHANGE_EVENTS, routingKey, "payload");
+    void publicar_conUnaRoutingKeyAjena_noLlegaAEsaCola(String ajena, String cola, String centinela) {
+        // Nada de "espera 500 ms y comprueba que no llegó": eso pasa igual si el broker va
+        // lento, es decir, falla hacia el verde justo en los casos que este test debe cazar.
+        // Se publican los dos mensajes por el MISMO canal, así que el orden está garantizado:
+        // si la ajena estuviera bindeada, llegaría ANTES que el centinela.
+        rabbit.invoke(ops -> {
+            ops.convertAndSend(OrderflowTopology.EXCHANGE_EVENTS, ajena, "AJENO");
+            ops.convertAndSend(OrderflowTopology.EXCHANGE_EVENTS, centinela, "CENTINELA");
+            return null;
+        });
 
-        assertThat(rabbit.receive(colaAjena, 500))
-                .as("%s NO debía llegar a %s", routingKey, colaAjena)
+        Message primero = rabbit.receive(cola, 5_000);
+        assertThat(primero)
+                .as("el centinela %s debía llegar a %s", centinela, cola)
+                .isNotNull();
+        assertThat(new String(primero.getBody(), StandardCharsets.UTF_8))
+                .as("%s NO debía enrutarse a %s", ajena, cola)
+                .contains("CENTINELA");
+        // y detrás del centinela tampoco hay nada
+        assertThat(rabbit.receive(cola, 500))
+                .as("%s NO debía enrutarse a %s", ajena, cola)
                 .isNull();
     }
 
@@ -138,6 +145,8 @@ class OrderflowTopologyIT {
         // los argumentos de una cola durable son inmutables una vez declarada.
         assertThatExceptionOfType(AmqpIOException.class)
                 .isThrownBy(() -> admin.declareQueue(
-                        QueueBuilder.durable(OrderflowTopology.QUEUE_ORDER_SAGA).build()));
+                        QueueBuilder.durable(OrderflowTopology.QUEUE_ORDER_SAGA).build()))
+                // sin esto, un broker caído también satisfaría el test
+                .withStackTraceContaining("PRECONDITION_FAILED");
     }
 }

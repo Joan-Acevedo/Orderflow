@@ -19,6 +19,14 @@ public final class OutboxProbe {
         this.jdbc = jdbc;
     }
 
+    /**
+     * Total de filas, publicadas o no. Es el conteo estable cuando hay un publicador activo:
+     * este solo hace UPDATE, así que {@link #pending()} puede bajar bajo los pies del test.
+     */
+    public long countAll() {
+        return count("SELECT count(*) FROM outbox_event");
+    }
+
     public long pending() {
         return count("SELECT count(*) FROM outbox_event WHERE published_at IS NULL");
     }

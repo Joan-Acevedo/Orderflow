@@ -57,6 +57,9 @@ public final class ContainerLifecycle {
         Awaitility.await("docker reporta running=" + corriendo)
                 .atMost(ESPERA_MAXIMA)
                 .pollInterval(Duration.ofMillis(200))
+                // durante un stop/start es justo cuando la API de Docker responde peor:
+                // un hipo transitorio debe reintentarse, no abortar la espera
+                .ignoreExceptions()
                 .until(() -> Boolean.TRUE.equals(docker().inspectContainerCmd(container.getContainerId())
                                 .exec()
                                 .getState()
@@ -68,6 +71,7 @@ public final class ContainerLifecycle {
         Awaitility.await("el servicio acepta conexiones en " + host + ":" + puerto)
                 .atMost(ESPERA_MAXIMA)
                 .pollInterval(Duration.ofMillis(250))
+                .ignoreExceptions()
                 .until(() -> {
                     try (Socket socket = new Socket()) {
                         socket.connect(new InetSocketAddress(host, puerto), 1_000);

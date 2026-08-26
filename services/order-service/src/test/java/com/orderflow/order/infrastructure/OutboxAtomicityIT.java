@@ -19,6 +19,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestConstructor;
 
 import com.orderflow.events.EventJson;
@@ -46,6 +47,11 @@ import com.orderflow.testing.OutboxProbe;
             "orderflow.outbox.max-backoff=2s"
         })
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
+// Sin esto, el contexto queda cacheado hasta el fin de la JVM y su OutboxPublisherScheduler
+// (hilo daemon propio, cada 200 ms) sigue drenando la MISMA base de datos durante el resto de
+// la suite: el publisher.enabled=false de las otras clases dejaría de significar nada y sus
+// aserciones sobre published_at pasarían a depender del orden de ejecución.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class OutboxAtomicityIT extends AbstractIntegrationTest {
 
     private static final String COLA_QUE_ESCUCHA_ORDER_CREATED = "q.notification.order";
@@ -99,9 +105,11 @@ class OutboxAtomicityIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void unaOrdenRechazada_conElBrokerCaido_noDejaEventoHuerfano() {
-        long pendientesAntes = outbox.pending();
-        ContainerLifecycle.stop(RABBITMQ);
+    void unaOrdenRechazada_noDejaEventoHuerfano() {
+        // Se cuenta el TOTAL de filas, no las pendientes: el publicador de esta misma clase
+        // corre en paralelo y solo hace UPDATE, así que el total es estable y el número de
+        // pendientes no. Tampoco se para el broker: nada de lo que se asevera aquí lo involucra.
+        long filasAntes = outbox.countAll();
         Map<String, Object> invalido =
                 Map.of("customerId", UUID.randomUUID().toString(), "currency", "EUR", "lines", List.of());
 
@@ -109,7 +117,7 @@ class OutboxAtomicityIT extends AbstractIntegrationTest {
 
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         // la otra dirección de la atomicidad: sin orden tampoco hay evento
-        assertThat(outbox.pending()).isEqualTo(pendientesAntes);
+        assertThat(outbox.countAll()).isEqualTo(filasAntes);
     }
 
     private ResponseEntity<String> post(Map<String, Object> cuerpo) {

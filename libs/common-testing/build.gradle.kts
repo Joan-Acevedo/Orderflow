@@ -21,6 +21,9 @@ dependencies {
     api("org.testcontainers:junit-jupiter")
     api("org.testcontainers:postgresql")
     api("org.testcontainers:rabbitmq")
+    // ContainerLifecycle usa el cliente de Docker directamente; llega transitivo por
+    // testcontainers, pero un cambio de scope aguas arriba rompería la compilación.
+    api("com.github.docker-java:docker-java-api")
     api("org.awaitility:awaitility")
     runtimeOnly("org.postgresql:postgresql")
 
