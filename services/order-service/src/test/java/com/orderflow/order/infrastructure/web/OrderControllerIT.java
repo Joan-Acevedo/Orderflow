@@ -10,30 +10,22 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.TestConstructor;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+
+import com.orderflow.testing.AbstractIntegrationTest;
 
 /** RF-01: POST crea la orden en PENDING con el total calculado; GET la devuelve. */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         // sin broker en este IT: el mecanismo de publicación tiene sus propios tests
         properties = "orderflow.outbox.publisher.enabled=false")
-@Testcontainers
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-class OrderControllerIT {
-
-    @Container
-    @ServiceConnection
-    // static: un solo Postgres compartido por todos los tests de la clase (invariante 6: real, no H2)
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine");
+class OrderControllerIT extends AbstractIntegrationTest {
 
     private final TestRestTemplate http;
 
