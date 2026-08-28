@@ -265,13 +265,17 @@ CREATE INDEX idx_outbox_pending ON outbox_event (next_attempt_at, created_at)
 ```sql
 CREATE TABLE processed_message (
     consumer_name text        NOT NULL,
-    message_id    uuid        NOT NULL,
+    message_id    text        NOT NULL,   -- ULID del sobre CloudEvents
     processed_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (consumer_name, message_id)
 );
 ```
 
 La PK compuesta **es** la garantía. Se limpia con un job (`processed_at < now() - 30 days`).
+
+> Corregido en la tarea 2.1: `message_id` es `text`, no `uuid`. El id del sobre es un ULID de
+> 26 caracteres en base32 y no cabe en una columna `uuid`. Convertirlo era posible (128 bits en
+> ambos casos) pero deja la tabla ilegible frente al log de eventos a cambio de nada.
 
 ### 4.3 order-service
 

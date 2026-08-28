@@ -16,3 +16,12 @@ CREATE TABLE IF NOT EXISTS outbox_event (
 
 CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_event (next_attempt_at, created_at)
     WHERE published_at IS NULL;
+
+-- Deduplicación del consumidor (docs/PLAN.md §4.2). Misma nota que arriba: en los servicios
+-- vive en su migración Flyway. message_id es text porque el id del sobre es un ULID.
+CREATE TABLE IF NOT EXISTS processed_message (
+    consumer_name text        NOT NULL,
+    message_id    text        NOT NULL,
+    processed_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (consumer_name, message_id)
+);
