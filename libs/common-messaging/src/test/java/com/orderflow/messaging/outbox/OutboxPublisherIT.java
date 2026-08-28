@@ -19,18 +19,14 @@ import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestConstructor;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.RabbitMQContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.orderflow.events.EventEnvelope;
 import com.orderflow.events.EventJson;
 import com.orderflow.events.OrderCreatedV1;
+import com.orderflow.testing.AbstractIntegrationTest;
 
 /**
  * RF-02: el publicador drena outbox_event con publisher confirms; el fallo deja la fila
@@ -42,17 +38,8 @@ import com.orderflow.events.OrderCreatedV1;
             "spring.rabbitmq.publisher-confirm-type=simple",
             "orderflow.outbox.publisher.enabled=false" // los tests drenan a mano, sin loop
         })
-@Testcontainers
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-class OutboxPublisherIT {
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine");
-
-    @Container
-    @ServiceConnection
-    static RabbitMQContainer rabbitmq = new RabbitMQContainer("rabbitmq:4.3-management-alpine");
+class OutboxPublisherIT extends AbstractIntegrationTest {
 
     private static final String EXCHANGE = "orderflow.events";
     private static final String QUEUE = "q.test.order-created";
