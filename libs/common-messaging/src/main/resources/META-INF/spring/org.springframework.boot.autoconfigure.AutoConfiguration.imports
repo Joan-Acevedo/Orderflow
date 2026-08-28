@@ -1,1 +1,2 @@
 com.orderflow.messaging.OutboxAutoConfiguration
+com.orderflow.messaging.TopologyAutoConfiguration
