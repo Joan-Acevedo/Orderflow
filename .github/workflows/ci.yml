@@ -1,0 +1,71 @@
+# CI de OrderFlow (tarea 1.9 de docs/PLAN.md §10). En un proyecto de una sola persona
+# el revisor ES el CI: estos jobs son los que bloquean el merge (§9.1).
+#
+# Los jobs `chaos`, `gitleaks` y `coverage` de §9 llegan en sprints posteriores.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Un push nuevo a la misma rama cancela el run anterior: el repo es privado con plan
+  # Free (2.000 min/mes) y esta suite levanta Postgres y RabbitMQ.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # En CI NO se reutilizan contenedores: cada run parte de cero para que un test que
+  # dependa de estado sucio falle aquí y no en la máquina de alguien.
+  TESTCONTAINERS_REUSE_ENABLE: "false"
+
+jobs:
+  lint:
+    name: lint (formato)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      # setup-gradle cachea y deja el daemon vivo: la guía de gradle/actions desaconseja
+      # --no-daemon justo porque rompe ese cacheo.
+      - uses: gradle/actions/setup-gradle@v6
+      # `build` ya incluye spotlessCheck, pero este job aparte da la señal en menos de un
+      # minuto y sin levantar contenedores: un PR mal formateado no espera a la suite.
+      - name: Verificar formato
+        run: ./gradlew spotlessCheck
+
+  build-test:
+    name: build-test (unitarios + integración)
+    runs-on: ubuntu-latest
+    # Los tests de integración levantan Postgres 17 y RabbitMQ 4.3 con Testcontainers;
+    # el runner de GitHub trae Docker, así que no hace falta ningún servicio extra.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build y tests
+        run: ./gradlew build --stacktrace
+
+      # Sin esto, un fallo en CI solo deja la línea del assert: el informe HTML dice
+      # cuál de los 86 tests cayó y con qué stacktrace.
+      - name: Publicar informes de test
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: informes-de-test
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 7
