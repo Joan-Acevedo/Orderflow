@@ -130,12 +130,15 @@ class InventoryReservationIT extends AbstractIntegrationTest {
                 .untilAsserted(() -> assertThat(eventoEnOutbox(orderId, type))
                         .as("filas de outbox de la orden: %s", outbox.rowsOf(orderId.toString()))
                         .isPresent());
-        String payload =
-                eventoEnOutbox(orderId, type).orElseThrow().get("payload").toString();
+        return leerJson(
+                eventoEnOutbox(orderId, type).orElseThrow().get("payload").toString());
+    }
+
+    private static JsonNode leerJson(String json) {
         try {
-            return EventJson.mapper().readTree(payload);
+            return EventJson.mapper().readTree(json);
         } catch (JacksonException e) {
-            throw new AssertionError("payload de outbox ilegible: " + payload, e);
+            throw new AssertionError("JSON ilegible: " + json, e);
         }
     }
 
@@ -171,7 +174,11 @@ class InventoryReservationIT extends AbstractIntegrationTest {
         Map<String, Object> reserva = jdbc.queryForMap(
                 "SELECT status, lines::text AS lines FROM stock_reservation WHERE order_id = ?", orderId);
         assertThat(reserva).containsEntry("status", "RESERVED");
-        assertThat(reserva.get("lines").toString()).contains(sku).contains("\"qty\":3");
+        // se compara el JSON parseado, no el texto: jsonb reordena las claves y añade espacios
+        JsonNode lineasGuardadas = leerJson(reserva.get("lines").toString());
+        assertThat(lineasGuardadas).hasSize(1);
+        assertThat(lineasGuardadas.get(0).get("sku").asText()).isEqualTo(sku);
+        assertThat(lineasGuardadas.get(0).get("qty").asInt()).isEqualTo(3);
 
         assertThat(evento.get("data").get("orderId").asText()).isEqualTo(orderId.toString());
         assertThat(evento.get("data").get("lines").get(0).get("qty").asInt()).isEqualTo(3);
