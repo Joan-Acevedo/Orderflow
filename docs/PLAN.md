@@ -568,8 +568,8 @@ Con `testcontainers.reuse.enable=true` en `~/.testcontainers.properties` la suit
 
 Estos cinco no se recortan nunca. Cada uno se enlaza desde el README:
 
-1. **`OutboxAtomicityTest`** — el broker está parado al crear la orden → la orden existe y el `outbox_event` sigue pendiente; al levantar el broker se publica solo. *Prueba RNF-01.*
-2. **`DuplicateDeliveryTest`** — publica el mismo `message_id` 50 veces en paralelo → exactamente 1 `stock_reservation` y 49 duplicados contados. *Prueba RNF-02 / RF-06.*
+1. **`OutboxAtomicityIT`** — el broker está parado al crear la orden → la orden existe y el `outbox_event` sigue pendiente; al levantar el broker se publica solo. *Prueba RNF-01.*
+2. **`DuplicateDeliveryIT`** — publica el mismo `message_id` 50 veces en paralelo → exactamente 1 `stock_reservation` y 49 duplicados contados. *Prueba RNF-02 / RF-06.*
 3. **`RetryAndDlqTest`** — gateway en fallo permanente → el mensaje recorre los 4 escalones (perfil de test con TTLs reducidos) y aterriza en la DLQ con los headers correctos.
 4. **`CompensationTest`** — `CARD_DECLINED` → el stock vuelve a su valor inicial y la orden queda `CANCELLED` en < 30 s (Awaitility). *Prueba RNF-03.*
 5. **`ContractComplianceTest`** — todo evento emitido valida contra su JSON Schema en `/contracts`. *Prueba RNF-09.*
@@ -734,7 +734,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | 1.5 | `Idempotency-Key` en el POST (tabla + filtro: misma clave → misma respuesta, no una segunda orden) | 1.5 | RF-06 |
 | 1.6 | `common-messaging`: `OutboxAppender` + `OutboxPublisher` con `FOR UPDATE SKIP LOCKED` + publisher confirms | 2.5 | RF-02, RF-03 |
 | 1.7 | Topología de RabbitMQ declarada en código (`Declarables`) | 1 | — |
-| 1.8 | `common-testing` + `OutboxAtomicityTest` (orden y evento atómicos) | 1.5 | RNF-01, RNF-10 |
+| 1.8 | `common-testing` + `OutboxAtomicityIT` (orden y evento atómicos) | 1.5 | RNF-01, RNF-10 |
 | 1.9 | CI: jobs `lint` y `build-test` | 0.5 | — |
 | 1.10 | `ADR-001` RabbitMQ vs Kafka · `ADR-002` outbox y `SKIP LOCKED` · `ADR-007` una BD por servicio | 1 | — |
 
@@ -752,7 +752,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | 2.3 | `payment-service`: consumidor de `inventory.reserved.v1`, simulador de gateway con reglas deterministas por monto | 3 | RF-05 |
 | 2.4 | `order-service`: consumidor `q.order.saga`, agregación de estado, `order_event_log`, `GET /orders/{id}/events` | 3 | RF-12 |
 | 2.5 | Ack manual + prefetch + concurrencia en los 3 servicios; `default-requeue-rejected: false` | 1 | — |
-| 2.6 | `DuplicateDeliveryTest`: 50 entregas → 1 efecto | 1.5 | RNF-02 |
+| 2.6 | `DuplicateDeliveryIT`: 50 entregas → 1 efecto | 1.5 | RNF-02 |
 | 2.7 | Test end-to-end del flujo feliz con Awaitility (`PENDING` → `CONFIRMED`) | 2 | RNF-03 |
 | 2.8 | `ADR-003` estrategia de idempotencia | 1 | — |
 
@@ -804,11 +804,11 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | ID | Sprint | Prueba / evidencia |
 |---|---|---|
 | RF-01 | S1 | `OrderControllerIT` |
-| RF-02 | S1 | `OutboxAtomicityTest` |
+| RF-02 | S1 | `OutboxAtomicityIT` |
 | RF-03 | S1 | `OutboxPublisherConcurrencyTest` (2 publicadores, cero duplicados de trabajo) |
 | RF-04 | S2 | `InventoryReservationIT` |
 | RF-05 | S2 | `PaymentSimulatorIT` |
-| RF-06 | S1/S2 | `IdempotencyKeyIT` + `DuplicateDeliveryTest` |
+| RF-06 | S1/S2 | `IdempotencyKeyIT` + `DuplicateDeliveryIT` |
 | RF-07 | S3 | `RetryTierTest` |
 | RF-08 | S3 | `RetryAndDlqTest` |
 | RF-09 | S3 | `CompensationTest` |
@@ -816,8 +816,8 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-11 | S3 | `SagaTimeoutTest` |
 | RF-12 | S2 | `OrderTimelineIT` |
 | RF-13 | S4 | `NotificationIT` (MailHog) |
-| RNF-01 | S1/S3 | `OutboxAtomicityTest` + caos |
-| RNF-02 | S2 | `DuplicateDeliveryTest` |
+| RNF-01 | S1/S3 | `OutboxAtomicityIT` + caos |
+| RNF-02 | S2 | `DuplicateDeliveryIT` |
 | RNF-03 | S2/S3 | e2e con Awaitility (< 30 s) |
 | RNF-04 | S3 | `BrokerRestartChaosTest` |
 | RNF-05 | S4 | informe de k6 en `docs/` |
