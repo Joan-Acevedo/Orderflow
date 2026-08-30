@@ -14,8 +14,7 @@ import java.util.UUID;
  * ADR-009.
  */
 public record InventoryReservedV1(
-        UUID orderId, UUID reservationId, List<Line> lines, BigDecimal amount, String currency)
-        implements EventData {
+        UUID orderId, UUID reservationId, List<Line> lines, BigDecimal amount, String currency) implements EventData {
 
     public static final String TYPE = "inventory.reserved.v1";
 

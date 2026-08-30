@@ -1,6 +1,7 @@
 package com.orderflow.order.infrastructure.web;
 
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.orderflow.order.application.GetOrderService;
+import com.orderflow.order.application.GetOrderTimelineService;
 import com.orderflow.order.infrastructure.web.IdempotentCreateOrderHandler.Result;
 
 @RestController
@@ -27,10 +29,13 @@ public class OrderController {
 
     private final IdempotentCreateOrderHandler createOrder;
     private final GetOrderService getOrder;
+    private final GetOrderTimelineService getTimeline;
 
-    public OrderController(IdempotentCreateOrderHandler createOrder, GetOrderService getOrder) {
+    public OrderController(
+            IdempotentCreateOrderHandler createOrder, GetOrderService getOrder, GetOrderTimelineService getTimeline) {
         this.createOrder = createOrder;
         this.getOrder = getOrder;
+        this.getTimeline = getTimeline;
     }
 
     @PostMapping
@@ -54,5 +59,14 @@ public class OrderController {
     @GetMapping("/{id}")
     public OrderResponse get(@PathVariable UUID id) {
         return OrderResponse.from(getOrder.getById(id));
+    }
+
+    /**
+     * Timeline de la orden (RF-12): la saga completa, incluidos los eventos que llegaron fuera
+     * de orden y se ignoraron. Es lo que hace verificable desde fuera que la orden avanzó sola.
+     */
+    @GetMapping("/{id}/events")
+    public List<OrderEventResponse> events(@PathVariable UUID id) {
+        return getTimeline.timelineOf(id).stream().map(OrderEventResponse::from).toList();
     }
 }

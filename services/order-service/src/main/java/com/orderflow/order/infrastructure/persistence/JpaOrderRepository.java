@@ -29,6 +29,24 @@ public class JpaOrderRepository implements OrderRepository {
         return jpa.findById(id).map(JpaOrderRepository::toDomain);
     }
 
+    @Override
+    public Optional<Order> lockById(UUID id) {
+        return jpa.lockById(id).map(JpaOrderRepository::toDomain);
+    }
+
+    /**
+     * Vuelca el estado sobre la entidad que {@link #lockById} ya dejó gestionada y bloqueada en
+     * esta transacción. Se recupera con {@code getReferenceById}, que aquí devuelve la instancia
+     * del contexto de persistencia sin ir a la base; pasar por {@link #save} construiría una
+     * entidad nueva y su {@code merge} borraría e insertaría de nuevo las líneas de la orden.
+     */
+    @Override
+    public void updateStatus(Order order) {
+        OrderEntity entity = jpa.getReferenceById(order.id());
+        entity.setStatus(order.status());
+        entity.setStatusChangedAt(order.statusChangedAt());
+    }
+
     private static OrderEntity toEntity(Order order) {
         OrderEntity entity = new OrderEntity();
         entity.setId(order.id());

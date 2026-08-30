@@ -1,0 +1,140 @@
+package com.orderflow.order.infrastructure.messaging;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.stereotype.Component;
+
+import com.orderflow.events.EventData;
+import com.orderflow.events.EventEnvelope;
+import com.orderflow.events.EventJson;
+import com.orderflow.events.InventoryReleasedV1;
+import com.orderflow.events.InventoryReservationFailedV1;
+import com.orderflow.events.InventoryReservedV1;
+import com.orderflow.events.PaymentFailedV1;
+import com.orderflow.events.PaymentSucceededV1;
+import com.orderflow.messaging.idempotency.IdempotentHandler;
+import com.orderflow.messaging.topology.OrderflowTopology;
+import com.orderflow.order.application.ApplySagaEventService;
+import com.orderflow.order.application.SagaEventCommand;
+import com.orderflow.order.domain.OrderStatus;
+import com.rabbitmq.client.Channel;
+
+/**
+ * Consume {@code q.order.saga}, enlazada a {@code inventory.#} y {@code payment.#} (RF-12):
+ * {@code order-service} recibe de vuelta todo lo que provocó y así es el único que conoce el
+ * estado agregado de la orden.
+ *
+ * <p>Aquí solo se traduce: qué tipo de evento es, de qué orden habla y a qué estado aspira.
+ * Si la orden puede ir a ese estado lo decide el dominio, dentro de
+ * {@link ApplySagaEventService}. El ack es manual (invariante 3) y el efecto pasa por el
+ * {@link IdempotentHandler} (invariante 2).
+ */
+@Component
+public class SagaEventListener {
+
+    private static final Logger log = LoggerFactory.getLogger(SagaEventListener.class);
+
+    /** Identifica a este consumidor en {@code processed_message} y en las métricas. */
+    static final String CONSUMER = "order.saga";
+
+    private final ApplySagaEventService applySagaEvent;
+    private final IdempotentHandler idempotent;
+
+    public SagaEventListener(ApplySagaEventService applySagaEvent, IdempotentHandler idempotent) {
+        this.applySagaEvent = applySagaEvent;
+        this.idempotent = idempotent;
+    }
+
+    @RabbitListener(queues = OrderflowTopology.QUEUE_ORDER_SAGA)
+    public void onMessage(Message message, Channel channel) throws IOException {
+        long deliveryTag = message.getMessageProperties().getDeliveryTag();
+        String messageId = message.getMessageProperties().getMessageId();
+        String type = message.getMessageProperties().getType();
+        try {
+            procesar(type, messageId, message);
+            channel.basicAck(deliveryTag, false);
+        } catch (RuntimeException e) {
+            log.error("Fallo procesando {} (message_id={}); va a la DLQ", type, messageId, e);
+            channel.basicNack(deliveryTag, false, false);
+        }
+    }
+
+    private void procesar(String type, String messageId, Message message) {
+        String cuerpo = new String(message.getBody(), StandardCharsets.UTF_8);
+        Optional<SagaEventCommand> comando = traducir(type, cuerpo);
+        if (comando.isEmpty()) {
+            // La cola está enlazada con comodines (inventory.# / payment.#): un evento nuevo
+            // de esas familias llega aquí sin que nadie toque la topología. Descartarlo con ack
+            // es lo correcto mientras no afecte al estado de la orden; mandarlo a la DLQ haría
+            // que añadir un evento en otro servicio disparara alertas en este.
+            log.info("Tipo {} sin efecto sobre la saga (message_id={}); se descarta", type, messageId);
+            return;
+        }
+        idempotent.handle(CONSUMER, messageId, () -> applySagaEvent.apply(comando.get()));
+    }
+
+    /**
+     * Traduce el evento al estado al que lleva (docs/PLAN.md §4.4). El {@code switch} sobre el
+     * tipo es exhaustivo por diseño: si mañana llega un evento de inventario o de pago que este
+     * servicio no conoce, cae en el {@code default} y se descarta explícitamente en vez de
+     * romper.
+     */
+    private static Optional<SagaEventCommand> traducir(String type, String cuerpo) {
+        if (type == null) {
+            return Optional.empty();
+        }
+        return switch (type) {
+            case InventoryReservedV1.TYPE -> {
+                EventEnvelope<InventoryReservedV1> sobre = EventJson.readEnvelope(cuerpo, InventoryReservedV1.class);
+                yield Optional.of(comando(sobre, sobre.data().orderId(), OrderStatus.INVENTORY_RESERVED, null, cuerpo));
+            }
+            case InventoryReservationFailedV1.TYPE -> {
+                EventEnvelope<InventoryReservationFailedV1> sobre =
+                        EventJson.readEnvelope(cuerpo, InventoryReservationFailedV1.class);
+                yield Optional.of(comando(
+                        sobre,
+                        sobre.data().orderId(),
+                        OrderStatus.CANCELLED,
+                        sobre.data().reason().name(),
+                        cuerpo));
+            }
+            case PaymentSucceededV1.TYPE -> {
+                EventEnvelope<PaymentSucceededV1> sobre = EventJson.readEnvelope(cuerpo, PaymentSucceededV1.class);
+                yield Optional.of(comando(sobre, sobre.data().orderId(), OrderStatus.CONFIRMED, null, cuerpo));
+            }
+            case PaymentFailedV1.TYPE -> {
+                EventEnvelope<PaymentFailedV1> sobre = EventJson.readEnvelope(cuerpo, PaymentFailedV1.class);
+                // COMPENSATING, no CANCELLED: la orden no se cierra hasta que el stock vuelva
+                yield Optional.of(comando(
+                        sobre,
+                        sobre.data().orderId(),
+                        OrderStatus.COMPENSATING,
+                        sobre.data().reason().name(),
+                        cuerpo));
+            }
+            case InventoryReleasedV1.TYPE -> {
+                EventEnvelope<InventoryReleasedV1> sobre = EventJson.readEnvelope(cuerpo, InventoryReleasedV1.class);
+                yield Optional.of(comando(
+                        sobre,
+                        sobre.data().orderId(),
+                        OrderStatus.CANCELLED,
+                        sobre.data().reason(),
+                        cuerpo));
+            }
+            default -> Optional.empty();
+        };
+    }
+
+    private static <T extends EventData> SagaEventCommand comando(
+            EventEnvelope<T> sobre, UUID orderId, OrderStatus destino, String reason, String cuerpo) {
+        return new SagaEventCommand(
+                sobre.type(), orderId, destino, reason, sobre.correlationId(), sobre.id(), sobre.traceparent(), cuerpo);
+    }
+}
