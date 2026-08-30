@@ -1,0 +1,41 @@
+# Configuración local por defecto. Credenciales SIEMPRE por variable de entorno
+# (invariante 9); los defaults coinciden con infra/docker-compose.yml para desarrollo.
+spring:
+  application:
+    name: inventory-service
+  datasource:
+    url: ${INVENTORY_DB_URL:jdbc:postgresql://localhost:5433/inventory_db}
+    username: ${INVENTORY_DB_USER:inventory_user}
+    password: ${INVENTORY_DB_PASSWORD:inventory-local}
+  jpa:
+    # El esquema lo gobierna Flyway; Hibernate solo verifica que el mapeo coincide.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  rabbitmq:
+    host: ${ORDERFLOW_RABBITMQ_HOST:localhost}
+    port: ${ORDERFLOW_RABBITMQ_PORT:5672}
+    username: ${ORDERFLOW_RABBITMQ_USER:orderflow}
+    password: ${ORDERFLOW_RABBITMQ_PASS:orderflow-local}
+    # El OutboxPublisher exige confirms: sin ellos no hay evidencia de que el broker
+    # recibió el evento y la fila se marcaría publicada a ciegas.
+    publisher-confirm-type: simple
+    listener:
+      simple:
+        # Invariante 3. El ack se hace cuando la transacción ya comiteó, nunca antes:
+        # con auto-ack, un proceso que muere entre la entrega y el commit pierde el mensaje.
+        acknowledge-mode: manual
+        prefetch: 10
+        concurrency: 2
+        max-concurrency: 8
+        # Un reject NO vuelve a la cola: con una excepción persistente sería un bucle
+        # infinito a máxima velocidad. Sale al DLX declarado en los argumentos de la cola.
+        default-requeue-rejected: false
+
+orderflow:
+  outbox:
+    publisher:
+      enabled: true
+      poll-interval: 200ms
+    exchange: orderflow.events
+    batch-size: 100
