@@ -52,7 +52,12 @@ class ContractComplianceTest {
                         "EUR"),
                 new OrderConfirmedV1(ORDER_ID, Instant.parse("2026-08-21T14:08:00Z")),
                 new OrderCancelledV1(ORDER_ID, "SAGA_TIMEOUT", Instant.parse("2026-08-21T14:10:00Z")),
-                new InventoryReservedV1(ORDER_ID, UUID.randomUUID(), List.of(new InventoryReservedV1.Line("SKU-1", 2))),
+                new InventoryReservedV1(
+                        ORDER_ID,
+                        UUID.randomUUID(),
+                        List.of(new InventoryReservedV1.Line("SKU-1", 2)),
+                        new BigDecimal("59.98"),
+                        "EUR"),
                 new InventoryReservationFailedV1(
                         ORDER_ID,
                         InventoryReservationFailedV1.Reason.OUT_OF_STOCK,

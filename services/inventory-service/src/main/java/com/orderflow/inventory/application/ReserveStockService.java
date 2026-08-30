@@ -74,7 +74,7 @@ public class ReserveStockService {
             case ReservationOutcome.Reserved reservado -> {
                 stockItems.saveAll(almacen.items());
                 reservations.save(reservado.reservation());
-                append(incoming, orderId, reservedEvent(reservado.reservation()));
+                append(incoming, orderId, reservedEvent(reservado.reservation(), incoming.data()));
                 log.info(
                         "Reserva {} creada para la orden {}",
                         reservado.reservation().id(),
@@ -87,13 +87,19 @@ public class ReserveStockService {
         }
     }
 
-    private static InventoryReservedV1 reservedEvent(StockReservation reservation) {
+    /**
+     * El importe y la divisa se copian del evento de entrada: son contexto de saga para que el
+     * cobro sea autónomo, no datos de inventario. Lo que cuesta esta copia, en ADR-009.
+     */
+    private static InventoryReservedV1 reservedEvent(StockReservation reservation, OrderCreatedV1 orden) {
         return new InventoryReservedV1(
                 reservation.orderId(),
                 reservation.id(),
                 reservation.lines().stream()
                         .map(linea -> new InventoryReservedV1.Line(linea.sku(), linea.qty()))
-                        .toList());
+                        .toList(),
+                orden.totalAmount(),
+                orden.currency());
     }
 
     private static InventoryReservationFailedV1 failedEvent(UUID orderId, ReservationOutcome.Rejected rechazado) {

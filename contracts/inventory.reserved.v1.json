@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "orderflow://contracts/inventory.reserved.v1.json",
   "title": "inventory.reserved.v1",
-  "description": "El stock de todas las líneas de la orden quedó reservado. Emisor: inventory-service.",
+  "description": "El stock de todas las líneas de la orden quedó reservado. amount y currency son contexto de saga copiado de order.created.v1 para que el cobro sea autónomo (ADR-009). Emisor: inventory-service.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["orderId", "reservationId", "lines"],
+  "required": ["orderId", "reservationId", "lines", "amount", "currency"],
   "properties": {
     "orderId": { "type": "string", "format": "uuid" },
     "reservationId": { "type": "string", "format": "uuid" },
@@ -21,6 +21,8 @@
           "qty": { "type": "integer", "minimum": 1 }
         }
       }
-    }
+    },
+    "amount": { "type": "number", "minimum": 0, "multipleOf": 0.01 },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
   }
 }

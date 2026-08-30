@@ -1,0 +1,58 @@
+# Configuración local por defecto. Credenciales SIEMPRE por variable de entorno
+# (invariante 9); los defaults coinciden con infra/docker-compose.yml para desarrollo.
+spring:
+  application:
+    name: payment-service
+  datasource:
+    url: ${PAYMENT_DB_URL:jdbc:postgresql://localhost:5433/payment_db}
+    username: ${PAYMENT_DB_USER:payment_user}
+    password: ${PAYMENT_DB_PASSWORD:payment-local}
+  jpa:
+    # El esquema lo gobierna Flyway; Hibernate solo verifica que el mapeo coincide.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  rabbitmq:
+    host: ${ORDERFLOW_RABBITMQ_HOST:localhost}
+    port: ${ORDERFLOW_RABBITMQ_PORT:5672}
+    username: ${ORDERFLOW_RABBITMQ_USER:orderflow}
+    password: ${ORDERFLOW_RABBITMQ_PASS:orderflow-local}
+    # El OutboxPublisher exige confirms: sin ellos no hay evidencia de que el broker
+    # recibió el evento y la fila se marcaría publicada a ciegas.
+    publisher-confirm-type: simple
+    listener:
+      simple:
+        # Invariante 3. El ack se hace cuando la transacción ya comiteó, nunca antes.
+        acknowledge-mode: manual
+        prefetch: 10
+        concurrency: 2
+        max-concurrency: 8
+        # Un reject NO vuelve a la cola: con una excepción persistente sería un bucle
+        # infinito a máxima velocidad. Sale al DLX declarado en los argumentos de la cola.
+        default-requeue-rejected: false
+
+orderflow:
+  outbox:
+    publisher:
+      enabled: true
+      poll-interval: 200ms
+    exchange: orderflow.events
+    batch-size: 100
+
+# Gateway simulado (docs/PLAN.md §5.3). Las reglas se evalúan EN ORDEN y la primera que casa
+# decide: es lo que hace la demo reproducible, porque el importe del POST elige el desenlace.
+payment:
+  simulator:
+    latency: 80ms
+    rules:
+      - when-amount-ends-with: ".13"   # permanente: no mejora reintentando
+        then: CARD_DECLINED
+      - when-amount-above: 5000        # transitorio
+        then: GATEWAY_TIMEOUT
+      - when-amount-ends-with: ".99"   # falla 3 veces y a la cuarta pasa
+        then: FLAKY_3_TIMES
+      # No está en el plan, pero sin regla que lo produzca INSUFFICIENT_FUNDS sería un valor
+      # del contrato que ningún camino del código puede emitir.
+      - when-amount-ends-with: ".77"   # permanente
+        then: INSUFFICIENT_FUNDS
+    default-outcome: SUCCESS
