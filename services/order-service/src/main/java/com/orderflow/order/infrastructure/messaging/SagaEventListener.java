@@ -20,6 +20,7 @@ import com.orderflow.events.InventoryReservedV1;
 import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.events.PaymentSucceededV1;
 import com.orderflow.messaging.idempotency.IdempotentHandler;
+import com.orderflow.messaging.listener.ManualAckDispatcher;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.order.application.ApplySagaEventService;
 import com.orderflow.order.application.SagaEventCommand;
@@ -33,8 +34,8 @@ import com.rabbitmq.client.Channel;
  *
  * <p>Aquí solo se traduce: qué tipo de evento es, de qué orden habla y a qué estado aspira.
  * Si la orden puede ir a ese estado lo decide el dominio, dentro de
- * {@link ApplySagaEventService}. El ack es manual (invariante 3) y el efecto pasa por el
- * {@link IdempotentHandler} (invariante 2).
+ * {@link ApplySagaEventService}. El ack lo lleva el {@link ManualAckDispatcher} (invariante 3) y
+ * el efecto pasa por el {@link IdempotentHandler} (invariante 2).
  */
 @Component
 public class SagaEventListener {
@@ -46,27 +47,23 @@ public class SagaEventListener {
 
     private final ApplySagaEventService applySagaEvent;
     private final IdempotentHandler idempotent;
+    private final ManualAckDispatcher dispatcher;
 
-    public SagaEventListener(ApplySagaEventService applySagaEvent, IdempotentHandler idempotent) {
+    public SagaEventListener(
+            ApplySagaEventService applySagaEvent, IdempotentHandler idempotent, ManualAckDispatcher dispatcher) {
         this.applySagaEvent = applySagaEvent;
         this.idempotent = idempotent;
+        this.dispatcher = dispatcher;
     }
 
     @RabbitListener(queues = OrderflowTopology.QUEUE_ORDER_SAGA)
     public void onMessage(Message message, Channel channel) throws IOException {
-        long deliveryTag = message.getMessageProperties().getDeliveryTag();
-        String messageId = message.getMessageProperties().getMessageId();
-        String type = message.getMessageProperties().getType();
-        try {
-            procesar(type, messageId, message);
-            channel.basicAck(deliveryTag, false);
-        } catch (RuntimeException e) {
-            log.error("Fallo procesando {} (message_id={}); va a la DLQ", type, messageId, e);
-            channel.basicNack(deliveryTag, false, false);
-        }
+        dispatcher.dispatch(CONSUMER, message, channel, this::procesar);
     }
 
-    private void procesar(String type, String messageId, Message message) {
+    private void procesar(Message message) {
+        String messageId = message.getMessageProperties().getMessageId();
+        String type = message.getMessageProperties().getType();
         String cuerpo = new String(message.getBody(), StandardCharsets.UTF_8);
         Optional<SagaEventCommand> comando = traducir(type, cuerpo);
         if (comando.isEmpty()) {

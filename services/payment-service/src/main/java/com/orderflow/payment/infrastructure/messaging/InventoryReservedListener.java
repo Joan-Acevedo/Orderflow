@@ -13,6 +13,7 @@ import com.orderflow.events.EventEnvelope;
 import com.orderflow.events.EventJson;
 import com.orderflow.events.InventoryReservedV1;
 import com.orderflow.messaging.idempotency.IdempotentHandler;
+import com.orderflow.messaging.listener.ManualAckDispatcher;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.payment.application.ChargePaymentService;
 import com.rabbitmq.client.Channel;
@@ -22,9 +23,8 @@ import com.rabbitmq.client.Channel;
  * (invariante 3): el mensaje se confirma cuando la transacción ya comiteó, nunca antes.
  *
  * <p>El efecto de negocio pasa por el {@link IdempotentHandler} (invariante 2), que mete la
- * marca de deduplicación en la misma transacción que el cobro. Un fallo hace {@code basicNack}
- * con {@code requeue=false} y el mensaje sale al DLX; la clasificación transitorio/permanente y
- * los escalones de retry llegan en las tareas 3.1 y 3.2.
+ * marca de deduplicación en la misma transacción que el cobro. El ack y el rechazo los lleva el
+ * {@link ManualAckDispatcher}, compartido por los tres consumidores.
  */
 @Component
 public class InventoryReservedListener {
@@ -36,27 +36,23 @@ public class InventoryReservedListener {
 
     private final ChargePaymentService chargePayment;
     private final IdempotentHandler idempotent;
+    private final ManualAckDispatcher dispatcher;
 
-    public InventoryReservedListener(ChargePaymentService chargePayment, IdempotentHandler idempotent) {
+    public InventoryReservedListener(
+            ChargePaymentService chargePayment, IdempotentHandler idempotent, ManualAckDispatcher dispatcher) {
         this.chargePayment = chargePayment;
         this.idempotent = idempotent;
+        this.dispatcher = dispatcher;
     }
 
     @RabbitListener(queues = OrderflowTopology.QUEUE_PAYMENT_INVENTORY_RESERVED)
     public void onMessage(Message message, Channel channel) throws IOException {
-        long deliveryTag = message.getMessageProperties().getDeliveryTag();
-        String messageId = message.getMessageProperties().getMessageId();
-        String type = message.getMessageProperties().getType();
-        try {
-            procesar(type, messageId, message);
-            channel.basicAck(deliveryTag, false);
-        } catch (RuntimeException e) {
-            log.error("Fallo procesando {} (message_id={}); va a la DLQ", type, messageId, e);
-            channel.basicNack(deliveryTag, false, false);
-        }
+        dispatcher.dispatch(CONSUMER, message, channel, this::procesar);
     }
 
-    private void procesar(String type, String messageId, Message message) {
+    private void procesar(Message message) {
+        String messageId = message.getMessageProperties().getMessageId();
+        String type = message.getMessageProperties().getType();
         // Se despacha por el `type` del sobre y no por la routing key: cuando el Sprint 3 haga
         // pasar el mensaje por los escalones de retry, la routing key cambiará y el tipo no.
         if (!InventoryReservedV1.TYPE.equals(type)) {
