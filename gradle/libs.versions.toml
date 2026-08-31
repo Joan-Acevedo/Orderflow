@@ -14,7 +14,7 @@ springBoot = "3.5.16"
 spotless = "8.10.0"
 
 # Validación de los contratos de evento contra JSON Schema (no lo cubre el BOM)
-jsonSchemaValidator = "1.5.6"
+jsonSchemaValidator = "3.0.7"
 
 [libraries]
 # BOM de Spring Boot: gestiona las versiones de todo el ecosistema.
