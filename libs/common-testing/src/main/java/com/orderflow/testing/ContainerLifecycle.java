@@ -18,7 +18,7 @@ import com.github.dockerjava.api.exception.NotModifiedException;
  *
  * <p>No se usa {@code container.stop()} porque ese método DESTRUYE el contenedor y el siguiente
  * {@code start()} crea otro distinto. Aquí se va por el cliente de Docker sobre el mismo id, con
- * los puertos del host fijados por {@link AbstractIntegrationTest} — sin esa fijación, Docker
+ * los puertos del host fijados por {@link SharedContainers} — sin esa fijación, Docker
  * reasigna un puerto efímero nuevo al arrancar y la aplicación quedaría hablándole a un puerto
  * muerto (síntoma real observado: {@code Connection refused} indefinido tras "levantar" el broker).
  *

@@ -517,6 +517,7 @@ orderflow/
 │   ├── inventory-service/
 │   ├── payment-service/
 │   └── notification-service/
+├── e2e-tests/                     # solo src/test: levanta los servicios juntos y prueba la saga
 ├── infra/
 │   ├── docker-compose.yml         # rabbit, postgres, jaeger, prometheus, grafana, mailhog
 │   ├── postgres/init-databases.sh # crea 4 BD + 4 usuarios
@@ -544,7 +545,7 @@ orderflow/
 | **Unitario de dominio** | máquina de estados, reglas de reserva, clasificación de errores, política de retry | JUnit 5 + AssertJ puro (sin Spring) | `domain/` de cada servicio |
 | **Slice** | mapeo JPA, serialización del CloudEvent, validación contra JSON Schema | `@DataJpaTest` + Testcontainers, `@JsonTest` | por servicio |
 | **Integración** | flujo completo dentro de un servicio: consume mensaje → efecto en BD → evento en outbox | `@SpringBootTest` + Postgres y RabbitMQ en Testcontainers | por servicio |
-| **End-to-end** | los 4 servicios juntos, saga completa | módulo `e2e-tests` | `e2e-tests` |
+| **End-to-end** | los servicios de la saga juntos (3 desde 2.7; `notification` se suma en 4.4) | módulo `e2e-tests`: un contexto de Spring por servicio en la misma JVM, cada uno con su BD y su usuario | `e2e-tests` |
 | **Caos** | ver §7.3 | Testcontainers manipulando contenedores | `e2e-tests`, tag `chaos` |
 | **Carga** | 500 órdenes/min, p95 del POST | k6 en contenedor | `tools/k6` |
 
@@ -790,7 +791,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | 4.3 | Métricas de negocio + Prometheus + dashboard de Grafana versionado + alerta de DLQ | 2.5 | RNF-08 |
 | 4.4 | `notification-service` (consumidor ligero + MailHog) — *primer candidato al recorte* | 1.5 | RF-13 |
 | 4.5 | k6: 500 órdenes/min sostenidas, p95 del POST, resultados a `docs/` | 1.5 | RNF-05, RNF-06 |
-| 4.6 | `tools/demo/demo.sh`: flujo feliz + 3 flujos de fallo, salida legible | 1.5 | — |
+| 4.6 | `tools/demo/demo.sh`: flujo feliz + 3 flujos de fallo, salida legible, **contra las imágenes reales** (es lo que el e2e en-JVM de 2.7 no cubre: el empaquetado) | 1.5 | — |
 | 4.7 | README en inglés: gancho, problema, C4, diagramas de secuencia, tabla de garantías, "how I broke it", capturas, resultados | 2.5 | RNF-13 |
 | 4.8 | Colección de Bruno/Postman versionada + video Loom de 3 min mostrando la traza en Jaeger | 1.5 | — |
 | 4.9 | `ADR-006` semántica de entrega · `ADR-008` versionado de eventos | 1 | — |
