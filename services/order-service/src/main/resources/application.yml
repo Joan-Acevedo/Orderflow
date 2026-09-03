@@ -27,6 +27,16 @@ spring:
     # El OutboxPublisher exige confirms: sin ellos no hay evidencia de que el broker
     # recibió el evento y la fila se marcaría publicada a ciegas.
     publisher-confirm-type: simple
+    listener:
+      simple:
+        # Invariante 3. El ack se hace cuando la transacción ya comiteó, nunca antes.
+        acknowledge-mode: manual
+        prefetch: 10
+        concurrency: 2
+        max-concurrency: 8
+        # Un reject NO vuelve a la cola: con una excepción persistente sería un bucle
+        # infinito a máxima velocidad. Sale al DLX declarado en los argumentos de la cola.
+        default-requeue-rejected: false
 
 orderflow:
   outbox:
