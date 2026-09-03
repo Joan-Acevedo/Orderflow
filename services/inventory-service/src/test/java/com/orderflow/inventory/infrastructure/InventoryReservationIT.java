@@ -182,6 +182,10 @@ class InventoryReservationIT extends AbstractIntegrationTest {
 
         assertThat(evento.get("data").get("orderId").asText()).isEqualTo(orderId.toString());
         assertThat(evento.get("data").get("lines").get(0).get("qty").asInt()).isEqualTo(3);
+        // contexto de saga copiado del order.created.v1: sin esto payment-service no sabría
+        // cuánto cobrar y habría que preguntárselo a order-service (ADR-009)
+        assertThat(evento.get("data").get("amount").decimalValue()).isEqualByComparingTo("30.00");
+        assertThat(evento.get("data").get("currency").asText()).isEqualTo("EUR");
         // la saga se sigue por la correlación, y la causación encadena con el evento de entrada
         assertThat(evento.get("correlationid").asText()).isEqualTo(orden.correlationId());
         assertThat(evento.get("causationid").asText()).isEqualTo(orden.id());
