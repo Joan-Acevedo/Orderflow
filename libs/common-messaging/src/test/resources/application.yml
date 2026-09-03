@@ -1,0 +1,10 @@
+# Los contextos de test de esta librería también se conectan al broker, así que también
+# declaran su política de consumo: desde la tarea 2.5 el ListenerInvariantsVerifier revienta
+# el arranque si falta (invariante 3). Que haga falta aquí es la prueba de que el guardián
+# no distingue entre un servicio y un test.
+spring:
+  rabbitmq:
+    listener:
+      simple:
+        acknowledge-mode: manual
+        default-requeue-rejected: false
