@@ -6,7 +6,7 @@ package com.orderflow.payment.domain;
  *
  * <p>Un timeout del gateway mejora esperando; una tarjeta rechazada no mejora nunca. Esa
  * distinción es la que viaja en {@code retriable} dentro de {@code payment.failed.v1}, y la que
- * en el Sprint 3 decidirá entre escalón de retry y DLQ inmediata (tarea 3.1).
+ * decidirá si el cobro se reintenta cuando existan los escalones de retry (tarea 3.2, ADR-010).
  */
 public enum FailureReason {
     CARD_DECLINED(false),

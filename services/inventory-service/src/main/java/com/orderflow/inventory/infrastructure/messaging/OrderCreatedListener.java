@@ -12,9 +12,11 @@ import org.springframework.stereotype.Component;
 import com.orderflow.events.EventEnvelope;
 import com.orderflow.events.EventJson;
 import com.orderflow.events.OrderCreatedV1;
+import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.inventory.application.ReserveStockService;
 import com.orderflow.messaging.idempotency.IdempotentHandler;
 import com.orderflow.messaging.listener.ManualAckDispatcher;
+import com.orderflow.messaging.listener.PermanentProcessingException;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.rabbitmq.client.Channel;
 
@@ -58,12 +60,17 @@ public class OrderCreatedListener {
         // Se despacha por el `type` del sobre y no por la routing key recibida: cuando el
         // Sprint 3 haga pasar el mensaje por los escalones de retry la routing key cambiará,
         // pero el tipo del evento seguirá siendo el mismo.
-        if (!OrderCreatedV1.TYPE.equals(type)) {
+        if (PaymentFailedV1.TYPE.equals(type)) {
             // La cola también está enlazada a payment.failed.v1, que dispara la liberación de
             // stock en la tarea 3.6. Hasta entonces se descarta con ack: reintentarlo o
             // mandarlo a la DLQ solo ensuciaría la señal de un evento que aún nadie maneja.
             log.info("Tipo {} sin manejador todavía (message_id={}); se descarta", type, messageId);
             return;
+        }
+        if (!OrderCreatedV1.TYPE.equals(type)) {
+            // Esta cola enumera sus tipos, sin comodines: cualquier otro es un binding mal
+            // puesto. Descartarlo con ack borraría la única prueba.
+            throw new PermanentProcessingException("Tipo de evento desconocido para " + CONSUMER + ": " + type);
         }
         String cuerpo = new String(message.getBody(), StandardCharsets.UTF_8);
         EventEnvelope<OrderCreatedV1> envelope = EventJson.readEnvelope(cuerpo, OrderCreatedV1.class);

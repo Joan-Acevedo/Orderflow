@@ -3,8 +3,6 @@ package com.orderflow.payment.infrastructure.messaging;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
@@ -14,6 +12,7 @@ import com.orderflow.events.EventJson;
 import com.orderflow.events.InventoryReservedV1;
 import com.orderflow.messaging.idempotency.IdempotentHandler;
 import com.orderflow.messaging.listener.ManualAckDispatcher;
+import com.orderflow.messaging.listener.PermanentProcessingException;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.payment.application.ChargePaymentService;
 import com.rabbitmq.client.Channel;
@@ -28,8 +27,6 @@ import com.rabbitmq.client.Channel;
  */
 @Component
 public class InventoryReservedListener {
-
-    private static final Logger log = LoggerFactory.getLogger(InventoryReservedListener.class);
 
     /** Identifica a este consumidor en {@code processed_message} y en las métricas. */
     static final String CONSUMER = "payment.inventory-reserved";
@@ -57,9 +54,9 @@ public class InventoryReservedListener {
         // pasar el mensaje por los escalones de retry, la routing key cambiará y el tipo no.
         if (!InventoryReservedV1.TYPE.equals(type)) {
             // Esta cola solo está enlazada a inventory.reserved.v1, así que llegar aquí
-            // significa que alguien añadió un binding sin manejador. Se registra y se descarta.
-            log.warn("Tipo inesperado {} en la cola de cobros (message_id={}); se descarta", type, messageId);
-            return;
+            // significa que alguien añadió un binding sin manejador. Descartarlo con ack
+            // borraría la única prueba.
+            throw new PermanentProcessingException("Tipo de evento desconocido para " + CONSUMER + ": " + type);
         }
         String cuerpo = new String(message.getBody(), StandardCharsets.UTF_8);
         EventEnvelope<InventoryReservedV1> envelope = EventJson.readEnvelope(cuerpo, InventoryReservedV1.class);

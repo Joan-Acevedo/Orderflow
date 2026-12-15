@@ -29,8 +29,10 @@ import com.orderflow.events.EventJson;
 import com.orderflow.events.InventoryReservationFailedV1;
 import com.orderflow.events.InventoryReservedV1;
 import com.orderflow.events.OrderCreatedV1;
+import com.orderflow.events.Ulid;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.testing.AbstractIntegrationTest;
+import com.orderflow.testing.AmqpProbe;
 import com.orderflow.testing.OutboxProbe;
 
 /**
@@ -62,12 +64,14 @@ class InventoryReservationIT extends AbstractIntegrationTest {
     private final JdbcTemplate jdbc;
     private final RabbitAdmin admin;
     private final OutboxProbe outbox;
+    private final AmqpProbe amqp;
 
     InventoryReservationIT(RabbitTemplate rabbit, JdbcTemplate jdbc) {
         this.rabbit = rabbit;
         this.jdbc = jdbc;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
         this.outbox = new OutboxProbe(jdbc);
+        this.amqp = new AmqpProbe(rabbit);
     }
 
     @BeforeEach
@@ -109,6 +113,15 @@ class InventoryReservationIT extends AbstractIntegrationTest {
 
     private void publicar(EventEnvelope<OrderCreatedV1> envelope) {
         publicar(envelope.type(), envelope.id(), EventJson.toJson(envelope));
+    }
+
+    /** Directo a la cola, sin pasar por los bindings: simula uno mal puesto. */
+    private void enviarALaCola(String type, String messageId, String cuerpo) {
+        MessageProperties props = new MessageProperties();
+        props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
+        props.setMessageId(messageId);
+        props.setType(type);
+        rabbit.send("", COLA, new Message(cuerpo.getBytes(StandardCharsets.UTF_8), props));
     }
 
     // ---------- consultas ----------
@@ -241,6 +254,26 @@ class InventoryReservationIT extends AbstractIntegrationTest {
         assertThat(marcado(idIgnorado)).isFalse();
         // ni se reintenta ni ensucia la DLQ: nadie lo maneja todavía, no está roto
         assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void orderCreated_conJsonRoto_vaALaDlqAlPrimerIntento() {
+        String messageId = Ulid.generate();
+
+        publicar(OrderCreatedV1.TYPE, messageId, "{\"id\": ");
+
+        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
+    }
+
+    @Test
+    void mensajeDeUnTipoDesconocido_vaALaDlqEnVezDeDescartarse() {
+        String messageId = Ulid.generate();
+
+        // esta cola no usa comodines: un tipo que nadie conoce es un binding mal puesto, y
+        // descartarlo con ack borraría la única prueba
+        enviarALaCola("order.archived.v1", messageId, "{}");
+
+        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
     }
 
     private int reservasDe(UUID orderId) {

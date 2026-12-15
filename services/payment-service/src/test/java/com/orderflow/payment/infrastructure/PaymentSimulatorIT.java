@@ -32,6 +32,7 @@ import com.orderflow.events.PaymentSucceededV1;
 import com.orderflow.events.Ulid;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.testing.AbstractIntegrationTest;
+import com.orderflow.testing.AmqpProbe;
 import com.orderflow.testing.OutboxProbe;
 
 /**
@@ -60,12 +61,14 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
     private final JdbcTemplate jdbc;
     private final RabbitAdmin admin;
     private final OutboxProbe outbox;
+    private final AmqpProbe amqp;
 
     PaymentSimulatorIT(RabbitTemplate rabbit, JdbcTemplate jdbc) {
         this.rabbit = rabbit;
         this.jdbc = jdbc;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
         this.outbox = new OutboxProbe(jdbc);
+        this.amqp = new AmqpProbe(rabbit);
     }
 
     @BeforeEach
@@ -103,6 +106,15 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
 
     private void publicar(EventEnvelope<InventoryReservedV1> envelope) {
         publicar(envelope, envelope.id());
+    }
+
+    /** Directo a la cola, sin pasar por los bindings: simula uno mal puesto. */
+    private void enviarALaCola(String type, String messageId, String cuerpo) {
+        MessageProperties props = new MessageProperties();
+        props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
+        props.setMessageId(messageId);
+        props.setType(type);
+        rabbit.send("", COLA, new Message(cuerpo.getBytes(StandardCharsets.UTF_8), props));
     }
 
     // ---------- consultas ----------
@@ -214,7 +226,8 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
 
         JsonNode evento = esperarEventoEnOutbox(orderId, PaymentFailedV1.TYPE);
         assertThat(evento.get("data").get("reason").asText()).isEqualTo("GATEWAY_TIMEOUT");
-        // un timeout SÍ mejora esperando; la tarea 3.1 hará que se reintente antes de emitir esto
+        // un timeout SÍ mejora esperando; la tarea 3.2 hará que se reintente antes de emitir
+        // esto. Hasta que haya escalones, emitirlo es lo que evita dejar la orden parada (ADR-010)
         assertThat(evento.get("data").get("retriable").asBoolean()).isTrue();
         assertThat(cobroDe(orderId)).containsEntry("failure_reason", "GATEWAY_TIMEOUT");
     }
@@ -239,5 +252,14 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
         assertThat(cobrosDe(orderId)).isEqualTo(1);
         assertThat(outbox.rowsOf(orderId.toString())).hasSize(1);
         assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void mensajeDeUnTipoDesconocido_vaALaDlqEnVezDeDescartarse() {
+        String messageId = Ulid.generate();
+
+        enviarALaCola("inventory.released.v1", messageId, "{}");
+
+        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
     }
 }
