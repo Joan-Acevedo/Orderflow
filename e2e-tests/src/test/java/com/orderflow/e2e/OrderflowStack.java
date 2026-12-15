@@ -1,0 +1,279 @@
+package com.orderflow.e2e;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import javax.sql.DataSource;
+
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.boot.Banner;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.EnumerablePropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import com.orderflow.inventory.InventoryServiceApplication;
+import com.orderflow.order.OrderServiceApplication;
+import com.orderflow.payment.PaymentServiceApplication;
+import com.orderflow.testing.SharedContainers;
+
+/**
+ * Los tres servicios de la saga corriendo a la vez contra el mismo Postgres y el mismo
+ * RabbitMQ, para que un test pueda hacer un POST y comprobar que la orden avanza sola.
+ *
+ * <p><b>Contextos separados, no uno compartido.</b> Cada servicio arranca su propia
+ * {@code SpringApplication} con SU base de datos y SU usuario: {@code e2e_order},
+ * {@code e2e_inventory} y {@code e2e_payment}, distintas dentro del mismo contenedor. Es lo
+ * mismo que hace {@code infra/postgres/init-databases.sh} en el despliegue real, y se replica
+ * aquí a propósito: si los tres contextos se conectaran con el superusuario del contenedor —lo
+ * cómodo—, un servicio que leyera la base de otro pasaría el e2e en verde y el invariante 5 se
+ * estaría dando por bueno sin comprobarlo. Con el {@code REVOKE CONNECT} de abajo, la
+ * separación la impone Postgres y no la configuración.
+ *
+ * <p>Es lo que hace concluyente el resultado: si el flujo llega a CONFIRMED es porque los
+ * eventos viajaron por el broker, no porque tres servicios compartieran una tabla.
+ *
+ * <p><b>Lo que cuesta meterlos en la misma JVM.</b> Los tres classpaths se funden en uno, y con
+ * ellos dos recursos que en producción viven separados:
+ *
+ * <ul>
+ *   <li>{@code application.yml} — solo el primero de la ruta gana, así que los tres contextos
+ *       leerían la configuración de un único servicio. Aquí se carga a mano el fichero de cada
+ *       módulo y se inyecta como propiedades por defecto, con {@code spring.config.location}
+ *       apuntado a un directorio que no existe para que el del classpath no se cuele.
+ *   <li>{@code db/migration} — Flyway escanea TODAS las entradas del classpath y encontraría
+ *       tres {@code V1__esquema_inicial.sql}: aborta con "Found more than one migration with
+ *       version 1". Se le da la ruta del módulo, no el classpath.
+ * </ul>
+ *
+ * Son las dos únicas diferencias con la configuración real, y ambas existen para restaurar una
+ * separación que fuera del test ya está dada. Lo que NO cubre este enfoque es el empaquetado:
+ * que las imágenes arranquen con su {@code docker-compose} lo verifica la demo de la tarea 4.6.
+ *
+ * <p>Se levanta una vez por JVM, como los contenedores: arrancar tres contextos de Spring por
+ * clase de test costaría más que todo lo que se está probando.
+ */
+public final class OrderflowStack {
+
+    /** Los servicios no comparten base ni bajo test (invariante 5). */
+    private static final String BD_ORDER = "e2e_order";
+
+    private static final String BD_INVENTORY = "e2e_inventory";
+    private static final String BD_PAYMENT = "e2e_payment";
+
+    private static OrderflowStack instancia;
+
+    private final ConfigurableApplicationContext order;
+    private final ConfigurableApplicationContext inventory;
+    private final ConfigurableApplicationContext payment;
+    private final TestRestTemplate http;
+
+    /** Levanta la pila la primera vez que se pide y la reutiliza en el resto de la suite. */
+    public static synchronized OrderflowStack levantada() {
+        if (instancia == null) {
+            SharedContainers.ensureStarted();
+            // No se registra ningún hook de cierre: SpringApplication ya instala el suyo y
+            // cierra los tres contextos al terminar la JVM. Añadir otro solo consigue que dos
+            // hilos se repartan los cierres a la vez.
+            instancia = new OrderflowStack();
+        }
+        return instancia;
+    }
+
+    private OrderflowStack() {
+        // El de órdenes primero: es el único con HTTP y el que da la URL a los tests. Los otros
+        // dos son consumidores puros y el orden entre ellos da igual — la topología la declara
+        // cualquiera que arranque, así que ninguno pierde mensajes por llegar tarde.
+        this.order = arrancar(OrderServiceApplication.class, "order", BD_ORDER, WebApplicationType.SERVLET);
+        this.inventory =
+                arrancar(InventoryServiceApplication.class, "inventory", BD_INVENTORY, WebApplicationType.NONE);
+        this.payment = arrancar(PaymentServiceApplication.class, "payment", BD_PAYMENT, WebApplicationType.NONE);
+
+        int puerto = ((ServletWebServerApplicationContext) order).getWebServer().getPort();
+        // Con timeouts: `crearOrden` hace un POST bloqueante fuera de cualquier Awaitility, así
+        // que un servicio colgado se comería el timeout del job de CI en vez de fallar aquí.
+        this.http = new TestRestTemplate(new RestTemplateBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .readTimeout(Duration.ofSeconds(15))
+                .rootUri("http://localhost:" + puerto));
+    }
+
+    // ---------- lo que usan los tests ----------
+
+    /** Cliente HTTP ya apuntado a order-service: el único borde público del sistema. */
+    public TestRestTemplate http() {
+        return http;
+    }
+
+    public JdbcTemplate orderDb() {
+        return jdbc(order);
+    }
+
+    public JdbcTemplate inventoryDb() {
+        return jdbc(inventory);
+    }
+
+    public JdbcTemplate paymentDb() {
+        return jdbc(payment);
+    }
+
+    /** Para mirar el estado de las colas — sobre todo, que las DLQ estén vacías. */
+    public RabbitAdmin rabbitAdmin() {
+        return new RabbitAdmin(order.getBean(RabbitTemplate.class).getConnectionFactory());
+    }
+
+    // ---------- arranque ----------
+
+    private static ConfigurableApplicationContext arrancar(
+            Class<?> aplicacion, String servicio, String baseDeDatos, WebApplicationType tipoWeb) {
+        Path recursos = recursosDe(servicio);
+        Credenciales duenio = prepararBase(baseDeDatos);
+        return new SpringApplicationBuilder(aplicacion)
+                .web(tipoWeb)
+                .bannerMode(Banner.Mode.OFF)
+                // La configuración real del servicio, como propiedades por defecto: es la
+                // precedencia más baja, así que los argumentos de abajo la sobrescriben.
+                .properties(leerYaml(recursos.resolve("application.yml")))
+                .run(
+                        // Un directorio inexistente marcado como opcional: apaga la carga normal
+                        // de config data sin que el arranque falle. Sin esto, el application.yml
+                        // de otro servicio ganaría por precedencia.
+                        "--spring.config.location=optional:classpath:/e2e-sin-config/",
+                        // Sustituye la ubicación, no la añade: si algún servicio llegara a
+                        // declarar `locations` propias, el e2e migraría distinto que producción.
+                        "--spring.flyway.locations=filesystem:" + recursos.resolve("db/migration"),
+                        "--spring.datasource.url=" + SharedContainers.jdbcUrlOf(baseDeDatos),
+                        "--spring.datasource.username=" + duenio.usuario(),
+                        "--spring.datasource.password=" + duenio.password(),
+                        "--spring.rabbitmq.host=" + SharedContainers.RABBITMQ.getHost(),
+                        "--spring.rabbitmq.port=" + SharedContainers.RABBITMQ.getAmqpPort(),
+                        "--spring.rabbitmq.username=" + SharedContainers.RABBITMQ.getAdminUsername(),
+                        "--spring.rabbitmq.password=" + SharedContainers.RABBITMQ.getAdminPassword(),
+                        // Puerto efímero: la suite no puede chocar con un servicio que el
+                        // desarrollador tenga levantado en el 8181.
+                        "--server.port=0");
+    }
+
+    /**
+     * Dónde quedaron los recursos de un servicio. Los pasa el build (ver
+     * {@code e2e-tests/build.gradle.kts}), que es quien lo sabe; el respaldo al árbol de fuentes
+     * es para poder lanzar el test desde el IDE, donde no hay propiedades de sistema.
+     */
+    private static Path recursosDe(String servicio) {
+        String propiedad = System.getProperty("orderflow.e2e.resources." + servicio);
+        if (propiedad != null) {
+            Path delBuild = Path.of(propiedad);
+            // Puesta pero inválida es un build a medias, no una ejecución desde el IDE. Caer al
+            // respaldo aquí haría correr el test contra recursos sin procesar sin avisar.
+            if (!Files.isDirectory(delBuild)) {
+                throw new IllegalStateException(
+                        "El build apuntó los recursos de %s-service a %s, que no existe".formatted(servicio, delBuild));
+            }
+            return delBuild;
+        }
+        Path fuentes = Path.of("..", "services", servicio + "-service", "src", "main", "resources");
+        if (Files.isDirectory(fuentes)) {
+            return fuentes;
+        }
+        throw new IllegalStateException(
+                "No encuentro los recursos de %s-service. Ejecuta la suite con `./gradlew :e2e-tests:test`"
+                        .formatted(servicio));
+    }
+
+    /** Aplana el YAML a pares clave/valor, incluidas las listas como {@code rules[0].then}. */
+    private static Map<String, Object> leerYaml(Path fichero) {
+        List<PropertySource<?>> fuentes;
+        try {
+            fuentes = new YamlPropertySourceLoader().load(fichero.toString(), new FileSystemResource(fichero));
+        } catch (IOException e) {
+            throw new UncheckedIOException("No se pudo leer la configuración " + fichero, e);
+        }
+        // Un PropertySource por documento YAML. Aplanarlos todos juntos ignoraría los
+        // `spring.config.activate.on-profile` y aplicaría incondicionalmente bloques que en
+        // producción solo valen para un perfil. Hoy ningún servicio parte su fichero; el día
+        // que lo haga, que se entere aquí y no en una divergencia silenciosa.
+        if (fuentes.size() != 1) {
+            throw new IllegalStateException("%s tiene %d documentos YAML; el harness del e2e no resuelve perfiles"
+                    .formatted(fichero, fuentes.size()));
+        }
+        Map<String, Object> plano = new LinkedHashMap<>();
+        EnumerablePropertySource<?> fuente = (EnumerablePropertySource<?>) fuentes.get(0);
+        for (String clave : fuente.getPropertyNames()) {
+            plano.put(clave, fuente.getProperty(clave));
+        }
+        return plano;
+    }
+
+    /** Con qué se conecta un servicio a SU base. La contraseña se sortea en cada arranque. */
+    private record Credenciales(String usuario, String password) {}
+
+    /**
+     * Crea la base y su dueño, y le quita el acceso a todo el mundo menos a él. Es la parte del
+     * {@code infra/postgres/init-databases.sh} que hace falta para que el invariante 5 sea una
+     * restricción y no una convención.
+     *
+     * <p>Ni {@code CREATE DATABASE} ni {@code CREATE USER} admiten parámetros —ni corren dentro
+     * de una transacción—, así que los valores se concatenan: el nombre es una constante de esta
+     * clase y la contraseña, un UUID. Nada entra de fuera.
+     */
+    private static Credenciales prepararBase(String nombre) {
+        // Sin secreto en el repo (invariante 9): la contraseña vive lo que vive el contenedor.
+        Credenciales credenciales =
+                new Credenciales(nombre + "_user", UUID.randomUUID().toString());
+        try (Connection conexion = DriverManager.getConnection(
+                        SharedContainers.POSTGRES.getJdbcUrl(),
+                        SharedContainers.POSTGRES.getUsername(),
+                        SharedContainers.POSTGRES.getPassword());
+                Statement sentencia = conexion.createStatement()) {
+            // El rol y la base pueden existir ya si alguien reutiliza el contenedor a mano; la
+            // contraseña se reescribe siempre porque la de la ejecución anterior se perdió.
+            sentencia.executeUpdate(
+                    existe(sentencia, "pg_roles", "rolname", credenciales.usuario())
+                            ? "ALTER USER %s WITH PASSWORD '%s'"
+                                    .formatted(credenciales.usuario(), credenciales.password())
+                            : "CREATE USER %s WITH PASSWORD '%s'"
+                                    .formatted(credenciales.usuario(), credenciales.password()));
+            if (!existe(sentencia, "pg_database", "datname", nombre)) {
+                sentencia.executeUpdate("CREATE DATABASE %s OWNER %s".formatted(nombre, credenciales.usuario()));
+            }
+            // Lo que convierte la separación en real: sin esto, cualquier rol del contenedor
+            // —incluidos los otros dos servicios— podría conectarse a esta base.
+            sentencia.executeUpdate("REVOKE CONNECT ON DATABASE " + nombre + " FROM PUBLIC");
+        } catch (SQLException e) {
+            throw new IllegalStateException("No se pudo preparar la base " + nombre, e);
+        }
+        return credenciales;
+    }
+
+    private static boolean existe(Statement sentencia, String catalogo, String columna, String valor)
+            throws SQLException {
+        try (ResultSet fila =
+                sentencia.executeQuery("SELECT 1 FROM %s WHERE %s = '%s'".formatted(catalogo, columna, valor))) {
+            return fila.next();
+        }
+    }
+
+    private static JdbcTemplate jdbc(ConfigurableApplicationContext contexto) {
+        return new JdbcTemplate(contexto.getBean(DataSource.class));
+    }
+}
