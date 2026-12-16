@@ -1,0 +1,9 @@
+# Perfil de los tests de integración. Lo activa AbstractIntegrationTest, así que vale para TODOS
+# los IT de un módulo y no solo para los que prueban el retry: las clases de test dejan vivos sus
+# contextos de Spring y comparten las colas, de modo que cualquiera de ellos puede llevarse el
+# mensaje. Con que uno tuviera los TTL de producción, ese reintento esperaría 5 s en vez de 100 ms.
+#
+# Los cuatro valores son distintos a propósito: el nombre de cada cola sale de su TTL.
+orderflow:
+  retry:
+    tiers: [100ms, 200ms, 300ms, 400ms]

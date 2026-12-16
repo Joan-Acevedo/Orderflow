@@ -6,8 +6,10 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 
+import com.orderflow.messaging.retry.RetryProperties;
 import com.orderflow.messaging.topology.OrderflowTopology;
 
 /**
@@ -19,12 +21,13 @@ import com.orderflow.messaging.topology.OrderflowTopology;
  * montar su propia topología aislada.
  */
 @AutoConfiguration(after = RabbitAutoConfiguration.class)
+@EnableConfigurationProperties(RetryProperties.class)
 public class TopologyAutoConfiguration {
 
     @Bean
     @ConditionalOnBean(ConnectionFactory.class)
     @ConditionalOnProperty(name = "orderflow.topology.declare", havingValue = "true", matchIfMissing = true)
-    public Declarables orderflowTopology() {
-        return OrderflowTopology.declarables();
+    public Declarables orderflowTopology(RetryProperties retry) {
+        return OrderflowTopology.declarables(retry.tiers());
     }
 }

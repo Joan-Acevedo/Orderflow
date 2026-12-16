@@ -50,8 +50,8 @@ public class InventoryReservedListener {
     private void procesar(Message message) {
         String messageId = message.getMessageProperties().getMessageId();
         String type = message.getMessageProperties().getType();
-        // Se despacha por el `type` del sobre y no por la routing key: cuando el Sprint 3 haga
-        // pasar el mensaje por los escalones de retry, la routing key cambiará y el tipo no.
+        // Se despacha por el `type` del sobre y no por la routing key: un mensaje que vuelve de un
+        // escalón de retry trae como routing key el nombre de la cola, y el tipo no cambia.
         if (!InventoryReservedV1.TYPE.equals(type)) {
             // Esta cola solo está enlazada a inventory.reserved.v1, así que llegar aquí
             // significa que alguien añadió un binding sin manejador. Descartarlo con ack

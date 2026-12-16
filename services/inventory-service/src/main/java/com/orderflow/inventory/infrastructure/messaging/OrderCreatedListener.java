@@ -57,9 +57,9 @@ public class OrderCreatedListener {
     private void procesar(Message message) {
         String messageId = message.getMessageProperties().getMessageId();
         String type = message.getMessageProperties().getType();
-        // Se despacha por el `type` del sobre y no por la routing key recibida: cuando el
-        // Sprint 3 haga pasar el mensaje por los escalones de retry la routing key cambiará,
-        // pero el tipo del evento seguirá siendo el mismo.
+        // Se despacha por el `type` del sobre y no por la routing key recibida: un mensaje que
+        // vuelve de un escalón de retry trae como routing key el nombre de la cola, y el tipo no
+        // cambia.
         if (PaymentFailedV1.TYPE.equals(type)) {
             // La cola también está enlazada a payment.failed.v1, que dispara la liberación de
             // stock en la tarea 3.6. Hasta entonces se descarta con ack: reintentarlo o
