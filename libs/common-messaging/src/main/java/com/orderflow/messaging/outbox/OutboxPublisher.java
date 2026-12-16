@@ -12,12 +12,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.connection.ChannelProxy;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.orderflow.events.EventJson;
+import com.rabbitmq.client.Channel;
 
 /**
  * Drena outbox_event hacia el exchange de negocio (docs/PLAN.md §5.1).
@@ -93,9 +95,15 @@ public class OutboxPublisher {
     private boolean publishConfirmed(PendingEvent event) {
         try {
             Boolean confirmed = rabbit.invoke(ops -> {
+                // El confirm se espera en el canal REAL por el que sale el mensaje. El que da
+                // Spring es un proxy: si el canal se cierra tras el envío (exchange inexistente,
+                // conexión caída), abre otro sin avisar, y un canal nuevo sin nada pendiente
+                // responde "todo confirmado". El evento se marcaría publicado y se perdería.
+                Channel canal = ops.execute(proxy -> ((ChannelProxy) proxy).getTargetChannel());
                 // el type CloudEvents ES la routing key
                 ops.send(properties.exchange(), event.eventType(), toMessage(event));
-                return ops.waitForConfirms(properties.confirmTimeout().toMillis());
+                return ops.execute(proxy ->
+                        canal.waitForConfirms(properties.confirmTimeout().toMillis()));
             });
             if (Boolean.TRUE.equals(confirmed)) {
                 return true;

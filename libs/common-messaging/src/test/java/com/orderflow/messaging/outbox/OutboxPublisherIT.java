@@ -10,12 +10,14 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.amqp.rabbit.connection.ChannelProxy;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,6 +29,7 @@ import com.orderflow.events.EventEnvelope;
 import com.orderflow.events.EventJson;
 import com.orderflow.events.OrderCreatedV1;
 import com.orderflow.testing.AbstractIntegrationTest;
+import com.rabbitmq.client.Channel;
 
 /**
  * RF-02: el publicador drena outbox_event con publisher confirms; el fallo deja la fila
@@ -57,10 +60,14 @@ class OutboxPublisherIT extends AbstractIntegrationTest {
     }
 
     private OutboxPublisher publisher(String exchange) {
+        return publisher(exchange, rabbit);
+    }
+
+    private OutboxPublisher publisher(String exchange, RabbitTemplate template) {
         return new OutboxPublisher(
                 jdbc,
                 tx,
-                rabbit,
+                template,
                 new OutboxProperties(null, exchange, 100, Duration.ofSeconds(5), Duration.ofMinutes(5)));
     }
 
@@ -128,6 +135,35 @@ class OutboxPublisherIT extends AbstractIntegrationTest {
         OffsetDateTime nextAttempt =
                 jdbc.queryForObject("SELECT next_attempt_at FROM outbox_event", OffsetDateTime.class);
         assertThat(nextAttempt.toInstant()).isAfter(Instant.now());
+    }
+
+    /**
+     * La misma publicación rechazada que arriba, pero forzando el orden que la hacía peligrosa: el
+     * broker cierra el canal ANTES de que el publicador espere el confirm. Sin forzarlo depende de
+     * quién llegue primero, y así fue como se descubrió: un fallo intermitente en CI.
+     */
+    @Test
+    void publishPendingBatch_siElCanalSeCierraAntesDeEsperarElConfirm_noDaElEventoPorPublicado() {
+        appendEnTx(unEvento());
+        RabbitTemplate conCierreTrasEnviar = new RabbitTemplate(rabbit.getConnectionFactory()) {
+            @Override
+            public void send(String exchange, String routingKey, Message message) {
+                Channel canal = execute(proxy -> ((ChannelProxy) proxy).getTargetChannel());
+                super.send(exchange, routingKey, message);
+                Awaitility.await("el broker cierra el canal")
+                        .atMost(Duration.ofSeconds(10))
+                        .pollInterval(Duration.ofMillis(20))
+                        .until(() -> !canal.isOpen());
+            }
+        };
+
+        int publicados = publisher("no.existe", conCierreTrasEnviar).publishPendingBatch();
+
+        assertThat(publicados).isZero();
+        assertThat(pendientes()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT last_error FROM outbox_event", String.class))
+                .as("el motivo del rechazo queda guardado")
+                .contains("no.existe");
     }
 
     @Test
