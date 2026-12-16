@@ -40,8 +40,10 @@ import com.orderflow.events.OrderCancelledV1;
 import com.orderflow.events.OrderConfirmedV1;
 import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.events.PaymentSucceededV1;
+import com.orderflow.events.Ulid;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.testing.AbstractIntegrationTest;
+import com.orderflow.testing.AmqpProbe;
 import com.orderflow.testing.OutboxProbe;
 
 /**
@@ -72,6 +74,7 @@ class OrderTimelineIT extends AbstractIntegrationTest {
     private final JdbcTemplate jdbc;
     private final RabbitAdmin admin;
     private final OutboxProbe outbox;
+    private final AmqpProbe amqp;
 
     OrderTimelineIT(TestRestTemplate http, RabbitTemplate rabbit, JdbcTemplate jdbc) {
         this.http = http;
@@ -79,6 +82,7 @@ class OrderTimelineIT extends AbstractIntegrationTest {
         this.jdbc = jdbc;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
         this.outbox = new OutboxProbe(jdbc);
+        this.amqp = new AmqpProbe(rabbit);
     }
 
     @BeforeEach
@@ -127,6 +131,15 @@ class OrderTimelineIT extends AbstractIntegrationTest {
                         List.of(new InventoryReservedV1.Line("SKU-SAGA", 2)),
                         new BigDecimal("31.00"),
                         "EUR"));
+    }
+
+    /** Directo a la cola, sin pasar por los bindings: simula uno mal puesto. */
+    private void enviarALaCola(String type, String messageId, String cuerpo) {
+        MessageProperties props = new MessageProperties();
+        props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
+        props.setMessageId(messageId);
+        props.setType(type);
+        rabbit.send("", COLA, new Message(cuerpo.getBytes(StandardCharsets.UTF_8), props));
     }
 
     // ---------- consultas ----------
@@ -260,6 +273,28 @@ class OrderTimelineIT extends AbstractIntegrationTest {
         // y la orden sigue viva: el evento que sí toca se aplica con normalidad
         publicarReservaDe(orderId);
         esperarEstado(orderId, "INVENTORY_RESERVED");
+    }
+
+    @Test
+    void saga_eventoDesconocidoDeSuFamilia_seDescartaConAckYNoBloqueaLaCola() {
+        UUID orderId = crearOrden();
+
+        // la cola escucha inventory.#: que inventario estrene un evento no es un fallo de la saga
+        enviarALaCola("inventory.audited.v1", Ulid.generate(), "{}");
+        publicarReservaDe(orderId);
+
+        esperarEstado(orderId, "INVENTORY_RESERVED");
+        assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void saga_mensajeSinTipo_vaALaDlqEnVezDeDescartarse() {
+        String messageId = Ulid.generate();
+
+        // sin tipo no se sabe ni a qué familia pertenece: no es un evento nuevo, está roto
+        enviarALaCola(null, messageId, "{}");
+
+        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
     }
 
     @Test

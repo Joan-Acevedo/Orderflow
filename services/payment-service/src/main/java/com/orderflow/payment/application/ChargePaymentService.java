@@ -80,8 +80,8 @@ public class ChargePaymentService {
                 Payment payment = Payment.failed(orderId, reserva.amount(), reserva.currency(), rechazado.reason());
                 payments.save(payment);
                 // retriable viaja en el evento para que quien lo lea sepa si el fallo mejora
-                // esperando. Hoy la saga compensa en ambos casos; la tarea 3.1 hará que el
-                // transitorio se reintente ANTES de llegar a emitir esto.
+                // esperando. Hoy la saga compensa en ambos casos; la tarea 3.2, con los escalones
+                // de retry, hará que el transitorio se reintente ANTES de emitir esto (ADR-010).
                 append(
                         incoming,
                         orderId,

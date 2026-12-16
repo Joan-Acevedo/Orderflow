@@ -21,6 +21,7 @@ import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.events.PaymentSucceededV1;
 import com.orderflow.messaging.idempotency.IdempotentHandler;
 import com.orderflow.messaging.listener.ManualAckDispatcher;
+import com.orderflow.messaging.listener.PermanentProcessingException;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.order.application.ApplySagaEventService;
 import com.orderflow.order.application.SagaEventCommand;
@@ -85,7 +86,9 @@ public class SagaEventListener {
      */
     private static Optional<SagaEventCommand> traducir(String type, String cuerpo) {
         if (type == null) {
-            return Optional.empty();
+            // Un tipo desconocido puede ser un evento nuevo de inventario o de pagos; un mensaje sin
+            // tipo está roto, y descartarlo con ack lo escondería.
+            throw new PermanentProcessingException("Mensaje sin tipo de evento para " + CONSUMER);
         }
         return switch (type) {
             case InventoryReservedV1.TYPE -> {

@@ -442,14 +442,21 @@ spring.rabbitmq.listener.simple:
 sealed interface ProcessingOutcome {
     record Ok()                          implements ProcessingOutcome {}
     record Transient(Throwable cause)    implements ProcessingOutcome {}  // → retry
-    record Permanent(String reason)      implements ProcessingOutcome {}  // → DLQ ya
+    record Permanent(Throwable cause)    implements ProcessingOutcome {}  // → DLQ ya
 }
 ```
+
+Los consumidores no devuelven este tipo: lanzan, y un clasificador central traduce la excepción
+(ADR-010). Solo se enumera lo permanente; todo lo demás es transitorio.
 
 | Clase | Ejemplos | Acción |
 |---|---|---|
 | **Transitorio** | timeout de BD, `CannotAcquireLock`, broker o gateway caído, 503 | escalón de retry siguiente |
-| **Permanente** | JSON malformado, `type` desconocido, SKU inexistente, validación fallida | DLQ inmediata |
+| **Permanente** | JSON malformado, `type` desconocido, validación fallida | DLQ inmediata |
+
+Dos matices, decididos en la 3.1: un SKU inexistente no es un error sino un desenlace de negocio
+(`inventory.reservation_failed.v1` con `UNKNOWN_SKU`), y `q.order.saga` descarta con ack los tipos
+que no conoce porque está enlazada con comodines.
 
 Un JSON malformado no mejora esperando 10 minutos. Esta clasificación es el detalle que distingue "puse un `@Retryable`" de "diseñé la política de fallos".
 
@@ -528,7 +535,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..008.md
+    ├── adr/ADR-000..010.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -623,6 +630,7 @@ Piezas:
 | `orderflow.outbox.pending` | gauge | `service` |
 | `orderflow.outbox.lag.seconds` | gauge | `service` |
 | `orderflow.messages.processed` | counter | `consumer`, `result` (ok/duplicate/retry/dlq) |
+| `orderflow.messages.failures` | counter | `consumer`, `kind` (transient/permanent) |
 | `orderflow.messages.retry` | counter | `consumer`, `tier` |
 | `rabbitmq_queue_messages_ready` | del plugin `rabbitmq_prometheus` | `queue` |
 | estado del circuit breaker | de Resilience4j | `name` |
@@ -766,8 +774,8 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 
 | # | Tarea | h | Cubre |
 |---|---|---|---|
-| 3.1 | Clasificación de errores (`Transient` / `Permanent`) e integración en el interceptor | 2 | RF-07 |
-| 3.2 | Escalones de retry (4 colas por cola de trabajo) + exchange de retorno; perfil de test con TTLs cortos | 3 | RF-07 |
+| 3.1 | Clasificación de errores (`Transient` / `Permanent`) e integración en el interceptor · `ADR-010` | 2 | RF-07 |
+| 3.2 | Escalones de retry (4 colas por cola de trabajo) + exchange de retorno; perfil de test con TTLs cortos; el timeout del gateway se reintenta en vez de emitir `payment.failed` (ADR-010) | 3 | RF-07 |
 | 3.3 | DLX + DLQ con headers de diagnóstico | 1.5 | RF-08 |
 | 3.4 | Administración de DLQ: peek (API de management) y replay (`basicGet` + republicar) | 2.5 | RF-10 |
 | 3.5 | Circuit breaker Resilience4j sobre el gateway + métrica de estado | 1.5 | — |

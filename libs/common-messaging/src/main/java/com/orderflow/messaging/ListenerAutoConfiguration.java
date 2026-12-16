@@ -1,17 +1,22 @@
 package com.orderflow.messaging;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration;
 import org.springframework.boot.autoconfigure.amqp.RabbitProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.context.annotation.Bean;
 
+import com.orderflow.messaging.listener.ErrorClassifier;
 import com.orderflow.messaging.listener.ListenerInvariantsVerifier;
 import com.orderflow.messaging.listener.ManualAckDispatcher;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 /**
- * Cablea el consumo de mensajes (tarea 2.5): el ack manual compartido y la verificación del
- * invariante 3 al arrancar.
+ * Cablea el consumo de mensajes: el ack manual compartido (tarea 2.5) con su clasificación de
+ * errores (tarea 3.1), y la verificación del invariante 3 al arrancar.
  *
  * <p>La verificación se activa en cuanto el servicio está conectado al broker, aunque hoy no
  * tenga ningún {@code @RabbitListener}. Es deliberado: la política de consumo es una propiedad
@@ -31,7 +36,9 @@ public class ListenerAutoConfiguration {
 
     @Bean
     @ConditionalOnBean(RabbitProperties.class)
-    public ManualAckDispatcher manualAckDispatcher() {
-        return new ManualAckDispatcher();
+    public ManualAckDispatcher manualAckDispatcher(ObjectProvider<MeterRegistry> meterRegistry) {
+        // Mismo respaldo que el IdempotentHandler: sin actuator la métrica no se exporta, pero el
+        // consumo no puede depender de que alguien la mire.
+        return new ManualAckDispatcher(new ErrorClassifier(), meterRegistry.getIfAvailable(SimpleMeterRegistry::new));
     }
 }

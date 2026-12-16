@@ -25,8 +25,14 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.TestConstructor;
 
+import com.orderflow.events.EventJson;
+import com.orderflow.events.OrderCreatedV1;
 import com.orderflow.testing.AbstractIntegrationTest;
 import com.rabbitmq.client.Channel;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /**
  * Invariante 3 contra un broker real: el mensaje que se procesa bien se confirma y desaparece;
@@ -49,6 +55,8 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
     private static final String EXCHANGE = "orderflow.test.ack";
     private static final String COLA = "q.test.ack";
     private static final String DLQ = "q.test.ack.dlq";
+    private static final String CONSUMER = "test.ack";
+    private static final String JSON_ROTO = "{roto";
     private static final Duration ESPERA = Duration.ofSeconds(15);
 
     /** Cuerpos recibidos, en orden. Compartido: el listener vive en el contexto de Spring. */
@@ -56,6 +64,12 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
 
     @TestConfiguration
     static class ColaDePrueba {
+
+        /** El contexto de la librería no trae actuator; sin este bean se mediría al vacío. */
+        @Bean
+        MeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
+        }
 
         @Bean
         DirectExchange exchangeDePrueba() {
@@ -86,7 +100,10 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
                     BindingBuilder.bind(dlqDePrueba).to(exchangeDePrueba).with(DLQ));
         }
 
-        /** Falla con el cuerpo "boom" y procesa bien cualquier otro. */
+        /**
+         * Falla con el cuerpo "boom" por un motivo que nadie clasificó, con "{roto" porque no se
+         * puede leer como evento, y procesa bien cualquier otro.
+         */
         @Bean
         ListenerDePrueba listenerDePrueba(ManualAckDispatcher dispatcher) {
             return new ListenerDePrueba(dispatcher);
@@ -103,11 +120,14 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
 
         @RabbitListener(queues = COLA)
         public void onMessage(Message message, Channel channel) throws java.io.IOException {
-            dispatcher.dispatch("test.ack", message, channel, m -> {
+            dispatcher.dispatch(CONSUMER, message, channel, m -> {
                 String cuerpo = new String(m.getBody(), StandardCharsets.UTF_8);
                 ENTREGAS.add(cuerpo);
                 if ("boom".equals(cuerpo)) {
                     throw new IllegalStateException("fallo persistente de prueba");
+                }
+                if (JSON_ROTO.equals(cuerpo)) {
+                    EventJson.readEnvelope(cuerpo, OrderCreatedV1.class);
                 }
             });
         }
@@ -115,9 +135,11 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
 
     private final RabbitTemplate rabbit;
     private final RabbitAdmin admin;
+    private final MeterRegistry meters;
 
-    ManualAckDispatcherIT(RabbitTemplate rabbit) {
+    ManualAckDispatcherIT(RabbitTemplate rabbit, MeterRegistry meters) {
         this.rabbit = rabbit;
+        this.meters = meters;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
     }
 
@@ -126,6 +148,7 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
         admin.purgeQueue(COLA);
         admin.purgeQueue(DLQ);
         ENTREGAS.clear();
+        meters.clear();
     }
 
     private void publicar(String cuerpo) {
@@ -136,6 +159,21 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
 
     private int mensajesEn(String cola) {
         return admin.getQueueInfo(cola).getMessageCount();
+    }
+
+    private double fallos(String kind) {
+        Counter contador = meters.find(ManualAckDispatcher.METRIC_FAILURES)
+                .tag("consumer", CONSUMER)
+                .tag("kind", kind)
+                .counter();
+        return contador != null ? contador.count() : 0;
+    }
+
+    private void esperarEnLaDlq(int mensajes) {
+        Awaitility.await("llegan " + mensajes + " mensajes a la DLQ")
+                .atMost(ESPERA)
+                .pollInterval(Duration.ofMillis(200))
+                .untilAsserted(() -> assertThat(mensajesEn(DLQ)).isEqualTo(mensajes));
     }
 
     @Test
@@ -181,5 +219,26 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
 
         assertThat(mensajesEn(DLQ)).isEqualTo(1);
         assertThat(mensajesEn(COLA)).isZero();
+    }
+
+    @Test
+    void dispatch_conJsonRoto_loCuentaComoPermanenteTrasUnaSolaEntrega() {
+        publicar(JSON_ROTO);
+
+        esperarEnLaDlq(1);
+        assertThat(ENTREGAS).containsExactly(JSON_ROTO);
+        assertThat(fallos(ManualAckDispatcher.KIND_PERMANENT)).isEqualTo(1);
+        assertThat(fallos(ManualAckDispatcher.KIND_TRANSIENT)).isZero();
+    }
+
+    @Test
+    void dispatch_conUnFalloSinClasificar_loCuentaComoTransitorio() {
+        publicar("boom");
+
+        // hasta que existan los escalones de retry (tarea 3.2) el transitorio también acaba en la
+        // DLQ; lo que ya es distinto es cómo se cuenta
+        esperarEnLaDlq(1);
+        assertThat(fallos(ManualAckDispatcher.KIND_TRANSIENT)).isEqualTo(1);
+        assertThat(fallos(ManualAckDispatcher.KIND_PERMANENT)).isZero();
     }
 }

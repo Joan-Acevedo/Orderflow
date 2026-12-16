@@ -42,10 +42,17 @@ public final class EventJson {
     /** Lee un sobre completo con el payload tipado: {@code readEnvelope(json, OrderCreatedV1.class)}. */
     public static <T extends EventData> EventEnvelope<T> readEnvelope(String json, Class<T> dataType) {
         JavaType type = MAPPER.getTypeFactory().constructParametricType(EventEnvelope.class, dataType);
+        EventEnvelope<T> sobre;
         try {
-            return MAPPER.readValue(json, type);
+            sobre = MAPPER.readValue(json, type);
         } catch (JacksonException e) {
             throw new UncheckedIOException("JSON de evento inválido", e);
         }
+        if (sobre == null) {
+            // El literal `null` es JSON válido y Jackson lo devuelve tal cual. Rechazarlo aquí
+            // evita que el fallo aparezca lejos, como un NullPointerException sin contexto.
+            throw new IllegalArgumentException("El cuerpo del evento es null");
+        }
+        return sobre;
     }
 }
