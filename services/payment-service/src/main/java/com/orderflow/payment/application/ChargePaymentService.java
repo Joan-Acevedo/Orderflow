@@ -25,6 +25,11 @@ import com.orderflow.payment.domain.Payment;
  * <p>Los dos desenlaces producen evento. Un cobro que falla en silencio deja la orden esperando
  * en INVENTORY_RESERVED hasta el timeout de saga, con el stock apartado sin motivo.
  *
+ * <p>Que el gateway no responda no es un desenlace: no dice que el cobro fallara, dice que no se
+ * sabe. Se lanza, la transacción se revierte con su marca de deduplicación y el mensaje pasa por
+ * los escalones de retry. Si los agota acaba en la DLQ, y la orden sí se queda esperando hasta el
+ * timeout de saga (tarea 3.7).
+ *
  * <p><b>Límite honesto:</b> la llamada al gateway ocurre <i>dentro</i> de la transacción de base
  * de datos. Con el simulador —que es local y no tiene efectos fuera del proceso— eso es exacto.
  * Contra un proveedor real no lo sería: cobrar y comitear no pueden ser atómicos, así que la
@@ -77,11 +82,11 @@ public class ChargePaymentService {
                 log.info("Cobro {} autorizado para la orden {}", payment.id(), orderId);
             }
             case GatewayOutcome.Declined rechazado -> {
+                if (rechazado.reason().isRetriable()) {
+                    throw new GatewayUnavailableException(orderId, rechazado.reason());
+                }
                 Payment payment = Payment.failed(orderId, reserva.amount(), reserva.currency(), rechazado.reason());
                 payments.save(payment);
-                // retriable viaja en el evento para que quien lo lea sepa si el fallo mejora
-                // esperando. Hoy la saga compensa en ambos casos; la tarea 3.2, con los escalones
-                // de retry, hará que el transitorio se reintente ANTES de emitir esto (ADR-010).
                 append(
                         incoming,
                         orderId,

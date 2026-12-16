@@ -2,6 +2,7 @@ package com.orderflow.testing;
 
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.RabbitMQContainer;
 
@@ -18,8 +19,11 @@ import org.testcontainers.containers.RabbitMQContainer;
  * conexión solo, sin {@code @DynamicPropertySource} a mano. Las referencias de abajo no son
  * copias: son los mismos contenedores, así que pararlos desde un test de caos afecta a todos —
  * quien pare uno es responsable de volver a levantarlo.
+ *
+ * <p>El perfil {@code it} acorta los escalones de retry a milisegundos (application-it.yml).
  */
 @SpringBootTest
+@ActiveProfiles("it")
 public abstract class AbstractIntegrationTest {
 
     @ServiceConnection

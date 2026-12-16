@@ -186,6 +186,8 @@ Dead letters (sin consumidor: se acumulan y se ven en métricas)
 
 **Nota honesta sobre el jitter:** con escalones fijos el backoff queda *cuantizado* y no hay jitter real. Se documenta como decisión consciente: los mensajes entran a cada escalón en instantes distintos, así que ya se dispersan; y la defensa contra la estampida hacia el gateway de pagos es el **circuit breaker**, no el jitter. Si hiciera falta jitter estricto, la vía es el plugin de delayed message.
 
+**Los tiempos son configuración** (`orderflow.retry.tiers`; por defecto, los cuatro de arriba) y el nombre de cada cola sale de su TTL. Los argumentos de una cola durable no se pueden cambiar, así que otro TTL tiene que ser otra cola. Al cambiarlos, las colas viejas se vacían solas pero hay que borrarlas a mano. Los tests usan 100–400 ms con el perfil `it`.
+
 **Tipo de cola:** clásicas durables. Las *quorum queues* son la opción moderna, pero **no soportan TTL por mensaje** y su semántica de dead-lettering tiene matices; con el diseño de TTL por cola encajarían, así que se menciona en el ADR como evolución posible en lugar de complicar el sprint 3.
 
 ---
@@ -463,7 +465,7 @@ Un JSON malformado no mejora esperando 10 minutos. Esta clasificación es el det
 **Flujo del interceptor:**
 
 1. Leer `x-retry-count` del header (0 si ausente).
-2. Transitorio y `count < 4` → publicar a `orderflow.retry` con rk `q.<cola>.retry.<escalón[count]>`, header `x-retry-count = count+1`, y **ack del original**.
+2. Transitorio y `count < 4` → publicar a `orderflow.retry` con rk `q.<cola>.retry.<escalón[count]>`, header `x-retry-count = count+1`, y **ack del original** solo cuando el broker confirma que la copia está en la cola (confirm + `mandatory`: sin él, una copia sin cola de destino se descarta y se confirma igual). Si no lo confirma, el original va a la DLQ.
 3. Transitorio con `count >= 4`, o permanente → publicar a `orderflow.dlx` con rk `q.<cola>.dlq` y headers de diagnóstico: `x-death-reason`, `x-exception-class`, `x-exception-message`, `x-stacktrace` (truncado a 4 KB), `x-original-exchange`, `x-original-routing-key`, `x-failed-at`, `x-retry-count`. Ack del original.
 
 **Circuit breaker** (Resilience4j) alrededor del cliente del gateway en `payment-service`: `slidingWindowSize=20`, `failureRateThreshold=50`, `waitDurationInOpenState=10s`, `permittedNumberOfCallsInHalfOpenState=3`. Con el circuito **abierto** el error se clasifica como transitorio → el mensaje va al escalón de retry en vez de martillar el gateway. Métrica y panel de Grafana con el estado del circuito.
@@ -776,6 +778,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 |---|---|---|---|
 | 3.1 | Clasificación de errores (`Transient` / `Permanent`) e integración en el interceptor · `ADR-010` | 2 | RF-07 |
 | 3.2 | Escalones de retry (4 colas por cola de trabajo) + exchange de retorno; perfil de test con TTLs cortos; el timeout del gateway se reintenta en vez de emitir `payment.failed` (ADR-010) | 3 | RF-07 |
+| 3.2b | La saga reintenta los eventos adelantados y solo ignora los tardíos (cambia §4.4). Hoy, si `inventory.reserved` se reintenta, `payment.succeeded` llega antes, se ignora y la orden queda cobrada sin confirmar. Antes de la 3.7 | 1 | RF-07, RF-12 |
 | 3.3 | DLX + DLQ con headers de diagnóstico | 1.5 | RF-08 |
 | 3.4 | Administración de DLQ: peek (API de management) y replay (`basicGet` + republicar) | 2.5 | RF-10 |
 | 3.5 | Circuit breaker Resilience4j sobre el gateway + métrica de estado | 1.5 | — |
@@ -818,7 +821,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-04 | S2 | `InventoryReservationIT` |
 | RF-05 | S2 | `PaymentSimulatorIT` |
 | RF-06 | S1/S2 | `IdempotencyKeyIT` + `DuplicateDeliveryIT` |
-| RF-07 | S3 | `RetryTierTest` |
+| RF-07 | S3 | `RetryTierIT` |
 | RF-08 | S3 | `RetryAndDlqTest` |
 | RF-09 | S3 | `CompensationTest` |
 | RF-10 | S3 | `DlqAdminIT` |

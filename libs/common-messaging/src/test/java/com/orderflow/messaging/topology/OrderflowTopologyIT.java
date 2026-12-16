@@ -4,12 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.springframework.amqp.AmqpIOException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.QueueBuilder;
@@ -18,6 +21,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestConstructor;
 
+import com.orderflow.messaging.retry.RetryProperties;
 import com.orderflow.testing.AbstractIntegrationTest;
 
 /**
@@ -38,9 +42,11 @@ class OrderflowTopologyIT extends AbstractIntegrationTest {
 
     private final RabbitTemplate rabbit;
     private final RabbitAdmin admin;
+    private final RetryProperties retry;
 
-    OrderflowTopologyIT(RabbitTemplate rabbit) {
+    OrderflowTopologyIT(RabbitTemplate rabbit, RetryProperties retry) {
         this.rabbit = rabbit;
+        this.retry = retry;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
     }
 
@@ -137,6 +143,26 @@ class OrderflowTopologyIT extends AbstractIntegrationTest {
         assertThat(rabbit.receive(OrderflowTopology.deadLetterQueueOf(cola), 5_000))
                 .as("el mensaje rechazado debía acabar en la DLQ, no perderse")
                 .isNotNull();
+    }
+
+    @ParameterizedTest
+    @FieldSource("COLAS_DE_TRABAJO")
+    void esperarEnUnEscalon_devuelveElMensajeASuColaDeTrabajoYANingunaOtra(String cola) {
+        assertThat(retry.tiers()).hasSize(4);
+        for (Duration ttl : retry.tiers()) {
+            String escalon = OrderflowTopology.retryQueueOf(cola, ttl);
+            rabbit.convertAndSend(OrderflowTopology.EXCHANGE_RETRY, escalon, "payload");
+
+            Message vuelta = rabbit.receive(cola, 5_000);
+            assertThat(vuelta).as("%s debía volver a %s", escalon, cola).isNotNull();
+            // lo escribe el broker al vencer el TTL: el mensaje esperó donde tenía que esperar
+            assertThat(vuelta.getMessageProperties().getHeaders())
+                    .containsAllEntriesOf(Map.of("x-last-death-queue", escalon, "x-last-death-reason", "expired"));
+        }
+        assertThat(COLAS_DE_TRABAJO)
+                .allSatisfy(otra -> assertThat(admin.getQueueInfo(otra).getMessageCount())
+                        .as(otra)
+                        .isZero());
     }
 
     @Test

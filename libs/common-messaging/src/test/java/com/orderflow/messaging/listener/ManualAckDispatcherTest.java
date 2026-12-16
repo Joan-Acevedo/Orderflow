@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 
+import com.orderflow.messaging.retry.RetryScheduler;
 import com.rabbitmq.client.AlreadyClosedException;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ShutdownSignalException;
@@ -28,7 +29,8 @@ class ManualAckDispatcherTest {
     private static final long TAG = 7;
 
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
-    private final ManualAckDispatcher dispatcher = new ManualAckDispatcher(new ErrorClassifier(), meters);
+    private final ManualAckDispatcher dispatcher =
+            new ManualAckDispatcher(new ErrorClassifier(), mock(RetryScheduler.class), meters);
     private final Channel channel = mock(Channel.class);
 
     @Test

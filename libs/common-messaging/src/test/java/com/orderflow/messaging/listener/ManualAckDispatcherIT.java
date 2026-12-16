@@ -235,8 +235,8 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
     void dispatch_conUnFalloSinClasificar_loCuentaComoTransitorio() {
         publicar("boom");
 
-        // hasta que existan los escalones de retry (tarea 3.2) el transitorio también acaba en la
-        // DLQ; lo que ya es distinto es cómo se cuenta
+        // esta cola no tiene escalones de retry, así que también acaba en la DLQ; lo que cambia es
+        // cómo se cuenta. El recorrido por los escalones, en RetryTierIT
         esperarEnLaDlq(1);
         assertThat(fallos(ManualAckDispatcher.KIND_TRANSIENT)).isEqualTo(1);
         assertThat(fallos(ManualAckDispatcher.KIND_PERMANENT)).isZero();

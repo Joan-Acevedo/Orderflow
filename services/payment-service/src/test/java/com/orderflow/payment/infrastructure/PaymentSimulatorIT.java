@@ -219,17 +219,39 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void inventoryReserved_conImportePorEncimaDe5000_dejaPaymentFailedTransitorio() {
+    void inventoryReserved_siElGatewayNuncaResponde_agotaLosReintentosSinDarElCobroPorFallido() {
         UUID orderId = UUID.randomUUID();
+        EventEnvelope<InventoryReservedV1> reserva = unaReserva(orderId, "9999.00");
 
-        publicar(unaReserva(orderId, "9999.00"));
+        publicar(reserva);
 
-        JsonNode evento = esperarEventoEnOutbox(orderId, PaymentFailedV1.TYPE);
-        assertThat(evento.get("data").get("reason").asText()).isEqualTo("GATEWAY_TIMEOUT");
-        // un timeout SÍ mejora esperando; la tarea 3.2 hará que se reintente antes de emitir
-        // esto. Hasta que haya escalones, emitirlo es lo que evita dejar la orden parada (ADR-010)
-        assertThat(evento.get("data").get("retriable").asBoolean()).isTrue();
-        assertThat(cobroDe(orderId)).containsEntry("failure_reason", "GATEWAY_TIMEOUT");
+        Message muerto = amqp.awaitMessageContaining(DLQ, orderId.toString(), ESPERA);
+        assertThat(muerto.getMessageProperties().getMessageId()).isEqualTo(reserva.id());
+        assertThat(muerto.getMessageProperties().getHeaders())
+                .as("pasó por los cuatro escalones")
+                .containsEntry("x-retry-count", 4);
+        // Un timeout no dice que el cobro fallara, dice que no se sabe. Emitir payment.failed
+        // compensaría una orden que quizá esté cobrada.
+        assertThat(outbox.rowsOf(orderId.toString())).isEmpty();
+        assertThat(cobrosDe(orderId)).isZero();
+        // sin marca: un replay desde la DLQ tiene que volver a intentarlo, no descartarse
+        assertThat(marcado(reserva.id())).isFalse();
+    }
+
+    @Test
+    void inventoryReserved_siElGatewayRespondeAlCuartoIntento_cobraUnaSolaVez() {
+        UUID orderId = UUID.randomUUID();
+        EventEnvelope<InventoryReservedV1> reserva = unaReserva(orderId, "31.99");
+
+        publicar(reserva);
+
+        // los tres timeouts anteriores no dejan rastro: ni cobro, ni evento, ni marca que hiciera
+        // pasar el reintento por duplicado
+        esperarEventoEnOutbox(orderId, PaymentSucceededV1.TYPE);
+        assertThat(outbox.rowsOf(orderId.toString())).hasSize(1);
+        assertThat(cobroDe(orderId)).containsEntry("status", "SUCCEEDED");
+        assertThat(marcado(reserva.id())).isTrue();
+        assertThat(enLaDlq()).isZero();
     }
 
     @Test
