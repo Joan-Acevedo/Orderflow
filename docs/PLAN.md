@@ -179,7 +179,8 @@ Escalones de retry (uno por cola de trabajo, x-message-ttl por escalón)
   q.<cola>.retry.10m   ttl=600000  → idem
 
 Dead letters (sin consumidor: se acumulan y se ven en métricas)
-  q.<cola>.dlq         ← orderflow.dlx con rk=<cola>.dlq
+  q.<cola>.dlq         ← orderflow.dlx con rk=q.<cola>.dlq
+                         (copia con diagnóstico, ADR-012; el DLX de la cola queda de respaldo)
 ```
 
 **Por qué un escalón = una cola, y no TTL por mensaje en una sola cola** (ADR-005): RabbitMQ solo expira mensajes cuando llegan a la **cabeza** de la cola. Con TTL por mensaje en una cola única, un mensaje con TTL de 10 min bloquea detrás de sí a uno de 5 s (*head-of-line blocking*). Con una cola por escalón, cada cola tiene TTL uniforme y el problema desaparece. Alternativa descartada: plugin `rabbitmq_delayed_message_exchange` (dependencia de plugin y se pierde la visibilidad por escalón en las métricas).
@@ -477,8 +478,18 @@ Un JSON malformado no mejora esperando 10 minutos. Esta clasificación es el det
 **Flujo del interceptor:**
 
 1. Leer `x-retry-count` del header (0 si ausente).
-2. Transitorio y `count < 4` → publicar a `orderflow.retry` con rk `q.<cola>.retry.<escalón[count]>`, header `x-retry-count = count+1`, y **ack del original** solo cuando el broker confirma que la copia está en la cola (confirm + `mandatory`: sin él, una copia sin cola de destino se descarta y se confirma igual). Si no lo confirma, el original va a la DLQ.
-3. Transitorio con `count >= 4`, o permanente → publicar a `orderflow.dlx` con rk `q.<cola>.dlq` y headers de diagnóstico: `x-death-reason`, `x-exception-class`, `x-exception-message`, `x-stacktrace` (truncado a 4 KB), `x-original-exchange`, `x-original-routing-key`, `x-failed-at`, `x-retry-count`. Ack del original.
+2. Transitorio y `count < 4` → publicar a `orderflow.retry` con rk `q.<cola>.retry.<escalón[count]>`, header `x-retry-count = count+1`, y **ack del original** solo cuando el broker confirma que la copia está en la cola (confirm + `mandatory`: sin él, una copia sin cola de destino se descarta y se confirma igual). El primer reintento graba `x-original-exchange` y `x-original-routing-key`, porque al volver el mensaje llega por `orderflow.retry-return`. Si la copia no se confirma, el original va a la DLQ.
+3. Transitorio con `count >= 4`, o permanente → publicar a `orderflow.dlx` con rk `q.<cola>.dlq` (confirm + `mandatory`, `PERSISTENT`) y headers de diagnóstico (ADR-012). **Ack del original** solo si la copia queda en la DLQ; si no, `basicNack` sin requeue y el mensaje llega por el DLX de la cola, sin diagnóstico pero entero.
+
+| Header | Contenido |
+|---|---|
+| `x-death-reason` | `permanent` · `retries-exhausted` · `retry-unavailable` (la copia de retry no quedó a salvo) |
+| `x-exception-class`, `x-exception-message` | de la **causa raíz** de la cadena; mensaje cortado a 4 KB |
+| `x-stacktrace` | traza de la excepción que lanzó el consumidor, cortada a 4 KB en UTF-8 sin partir caracteres |
+| `x-original-exchange`, `x-original-routing-key` | los grabados por el retry, o los de la entrega si no hay |
+| `x-failed-at`, `x-retry-count` | `Instant` ISO-8601 en UTC · reintentos hechos |
+
+La copia no lleva el historial del broker (`x-death`…): RabbitMQ 4 descarta el que publica un cliente.
 
 **Circuit breaker** (Resilience4j) alrededor del cliente del gateway en `payment-service`: `slidingWindowSize=20`, `failureRateThreshold=50`, `waitDurationInOpenState=10s`, `permittedNumberOfCallsInHalfOpenState=3`. Con el circuito **abierto** el error se clasifica como transitorio → el mensaje va al escalón de retry en vez de martillar el gateway. Métrica y panel de Grafana con el estado del circuito.
 
@@ -549,7 +560,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..011.md
+    ├── adr/ADR-000..012.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -592,7 +603,7 @@ Estos cinco no se recortan nunca. Cada uno se enlaza desde el README:
 
 1. **`OutboxAtomicityIT`** — el broker está parado al crear la orden → la orden existe y el `outbox_event` sigue pendiente; al levantar el broker se publica solo. *Prueba RNF-01.*
 2. **`DuplicateDeliveryIT`** — publica el mismo `message_id` 50 veces en paralelo → exactamente 1 `stock_reservation` y 49 duplicados contados. *Prueba RNF-02 / RF-06.*
-3. **`RetryAndDlqTest`** — gateway en fallo permanente → el mensaje recorre los 4 escalones (perfil de test con TTLs reducidos) y aterriza en la DLQ con los headers correctos.
+3. **`RetryAndDlqIT`** — gateway en fallo permanente → el mensaje recorre los 4 escalones (perfil de test con TTLs reducidos) y aterriza en la DLQ con los headers correctos (ADR-012).
 4. **`CompensationTest`** — `CARD_DECLINED` → el stock vuelve a su valor inicial y la orden queda `CANCELLED` en < 30 s (Awaitility). *Prueba RNF-03.*
 5. **`ContractComplianceTest`** — todo evento emitido valida contra su JSON Schema en `/contracts`. *Prueba RNF-09.*
 
@@ -834,7 +845,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-05 | S2 | `PaymentSimulatorIT` |
 | RF-06 | S1/S2 | `IdempotencyKeyIT` + `DuplicateDeliveryIT` |
 | RF-07 | S3 | `RetryTierIT` |
-| RF-08 | S3 | `RetryAndDlqTest` |
+| RF-08 | S3 | `RetryAndDlqIT` (payment-service) + `DeadLetterIT` (common-messaging) |
 | RF-09 | S3 | `CompensationTest` |
 | RF-10 | S3 | `DlqAdminIT` |
 | RF-11 | S3 | `SagaTimeoutTest` |

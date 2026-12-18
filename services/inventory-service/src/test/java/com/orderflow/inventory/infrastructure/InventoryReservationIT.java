@@ -262,7 +262,7 @@ class InventoryReservationIT extends AbstractIntegrationTest {
 
         publicar(OrderCreatedV1.TYPE, messageId, "{\"id\": ");
 
-        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
+        amqp.awaitDeadLetteredAtFirstAttempt(DLQ, messageId, "permanent", ESPERA);
     }
 
     @Test
@@ -273,7 +273,7 @@ class InventoryReservationIT extends AbstractIntegrationTest {
         // descartarlo con ack borraría la única prueba
         enviarALaCola("order.archived.v1", messageId, "{}");
 
-        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
+        amqp.awaitDeadLetteredAtFirstAttempt(DLQ, messageId, "permanent", ESPERA);
     }
 
     private int reservasDe(UUID orderId) {

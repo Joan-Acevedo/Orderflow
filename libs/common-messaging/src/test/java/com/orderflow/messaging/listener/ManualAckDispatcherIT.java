@@ -4,19 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Map;
+import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Declarables;
-import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
-import org.springframework.amqp.core.Queue;
-import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -27,6 +23,7 @@ import org.springframework.test.context.TestConstructor;
 
 import com.orderflow.events.EventJson;
 import com.orderflow.events.OrderCreatedV1;
+import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.testing.AbstractIntegrationTest;
 import com.rabbitmq.client.Channel;
 
@@ -42,19 +39,24 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
  * el mismo mensaje para siempre a máxima velocidad: la cola nunca vacía, el consumidor nunca
  * avanza y el fallo se ve como un pico de CPU, no como un mensaje roto. Por eso el test cuenta
  * las entregas y exige exactamente una.
+ *
+ * <p>La cola se declara con la topología real, DLQ incluida: con un DLX propio, la copia con
+ * diagnóstico (ADR-012) no encontraría su DLQ y todo llegaría por el nack de respaldo sin que el
+ * test lo notara. El respaldo tiene su propio test en {@code DeadLetterIT}.
  */
 @SpringBootTest(
         properties = {
             "spring.rabbitmq.listener.simple.acknowledge-mode=manual",
-            "spring.rabbitmq.listener.simple.default-requeue-rejected=false",
-            "orderflow.topology.declare=false" // este test monta su propia cola aislada
+            "spring.rabbitmq.listener.simple.default-requeue-rejected=false"
         })
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 class ManualAckDispatcherIT extends AbstractIntegrationTest {
 
-    private static final String EXCHANGE = "orderflow.test.ack";
-    private static final String COLA = "q.test.ack";
-    private static final String DLQ = "q.test.ack.dlq";
+    // otro nombre que la cola de antes, que tenía otro DLX: los argumentos de una cola durable no
+    // se pueden cambiar, y con contenedores reutilizados redeclararla fallaría
+    private static final String COLA = "q.test.dispatch";
+    private static final String DLQ = OrderflowTopology.deadLetterQueueOf(COLA);
+    private static final String TIPO = "test.dispatch.v1";
     private static final String CONSUMER = "test.ack";
     private static final String JSON_ROTO = "{roto";
     private static final Duration ESPERA = Duration.ofSeconds(15);
@@ -71,33 +73,17 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
             return new SimpleMeterRegistry();
         }
 
-        @Bean
-        DirectExchange exchangeDePrueba() {
-            return new DirectExchange(EXCHANGE, true, false);
-        }
-
-        @Bean
-        Queue colaDePrueba() {
-            return QueueBuilder.durable(COLA)
-                    .withArguments(Map.of("x-dead-letter-exchange", EXCHANGE, "x-dead-letter-routing-key", DLQ))
-                    .build();
-        }
-
-        @Bean
-        Queue dlqDePrueba() {
-            return QueueBuilder.durable(DLQ).build();
-        }
-
         /**
-         * Declarables y no {@code List<Binding>}: RabbitAdmin solo declara automáticamente
-         * beans de tipo Queue, Exchange, Binding o Declarables. Con una lista, los bindings no
-         * se crean, el exchange descarta el mensaje y el listener no recibe nada.
+         * Sin escalones: un fallo transitorio no encuentra dónde esperar y va también a la DLQ. El
+         * recorrido por los escalones, en {@code RetryTierIT}.
+         *
+         * <p>Declarables y no {@code List<Declarable>}: RabbitAdmin solo declara automáticamente
+         * beans de tipo Queue, Exchange, Binding o Declarables. Con una lista, los bindings no se
+         * crean, el exchange descarta el mensaje y el listener no recibe nada.
          */
         @Bean
-        Declarables bindingsDePrueba(DirectExchange exchangeDePrueba, Queue colaDePrueba, Queue dlqDePrueba) {
-            return new Declarables(
-                    BindingBuilder.bind(colaDePrueba).to(exchangeDePrueba).with(COLA),
-                    BindingBuilder.bind(dlqDePrueba).to(exchangeDePrueba).with(DLQ));
+        Declarables colaDePrueba() {
+            return new Declarables(OrderflowTopology.workQueue(COLA, List.of(), TIPO));
         }
 
         /**
@@ -154,7 +140,9 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
     private void publicar(String cuerpo) {
         MessageProperties props = new MessageProperties();
         props.setMessageId(cuerpo);
-        rabbit.send(EXCHANGE, COLA, new Message(cuerpo.getBytes(StandardCharsets.UTF_8), props));
+        props.setType(TIPO);
+        rabbit.send(
+                OrderflowTopology.EXCHANGE_EVENTS, TIPO, new Message(cuerpo.getBytes(StandardCharsets.UTF_8), props));
     }
 
     private int mensajesEn(String cola) {
@@ -203,7 +191,8 @@ class ManualAckDispatcherIT extends AbstractIntegrationTest {
                 .untilAsserted(() -> assertThat(mensajesEn(DLQ)).isEqualTo(1));
 
         assertThat(mensajesEn(COLA)).isZero();
-        // UNA entrega, no un bucle: es lo que compra el default-requeue-rejected en false
+        // UNA entrega, no un bucle: el original se confirma al dejar su copia en la DLQ, y si no
+        // pudiera dejarla, el nack es sin requeue (DeadLetterIT y ManualAckDispatcherTest)
         assertThat(ENTREGAS).containsExactly("boom");
     }
 

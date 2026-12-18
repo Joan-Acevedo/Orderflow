@@ -382,7 +382,7 @@ class OrderTimelineIT extends AbstractIntegrationTest {
         // sin tipo no se sabe ni a qué familia pertenece: no es un evento nuevo, está roto
         enviarALaCola(null, messageId, "{}");
 
-        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
+        amqp.awaitDeadLetteredAtFirstAttempt(DLQ, messageId, "permanent", ESPERA);
     }
 
     @Test

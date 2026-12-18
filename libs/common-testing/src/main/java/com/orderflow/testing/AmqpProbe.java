@@ -1,7 +1,6 @@
 package com.orderflow.testing;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.tuple;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -48,23 +47,30 @@ public final class AmqpProbe {
     }
 
     /**
-     * Espera el mensaje en la DLQ y comprueba que llegó <b>al primer intento</b>: un solo rechazo,
-     * en su cola de trabajo, sin pasar por ninguna otra.
+     * Espera la copia en la DLQ y comprueba que llegó <b>al primer intento</b>, por el motivo
+     * esperado ({@code permanent}, {@code retry-unavailable}…) y con su diagnóstico (ADR-012).
      *
-     * <p>Se mira {@code x-death}, que lo escribe el broker, y no una métrica del consumidor. Las
-     * clases de test dejan vivos sus contextos de Spring y varios consumen de la misma cola: el
-     * mensaje puede procesarlo otro contexto, y el contador subiría allí.
+     * <p>"Al primer intento" es {@code x-retry-count=0}. Lo escribe el código y no el broker, pero
+     * {@code RetryTierIT} lo contrasta entrega a entrega con {@code x-last-death-queue}, que sí lo
+     * escribe el broker. El historial del broker no sirve aquí: RabbitMQ 4 descarta el {@code
+     * x-death} que publica un cliente, así que la copia nunca lo trae.
+     *
+     * <p>No se mira una métrica: las clases de test dejan vivos sus contextos de Spring y varios
+     * consumen de la misma cola, así que el mensaje puede procesarlo otro contexto y el contador
+     * subiría allí. Los headers, en cambio, viajan con el mensaje.
      */
-    public void awaitRejectedAtFirstAttempt(String workQueue, String dlq, String messageId, Duration timeout) {
+    public Message awaitDeadLetteredAtFirstAttempt(String dlq, String messageId, String reason, Duration timeout) {
         Message muerto = awaitMessage(
                 dlq,
                 "con message_id " + messageId,
                 mensaje -> messageId.equals(mensaje.getMessageProperties().getMessageId()),
                 timeout);
-        assertThat(muerto.getMessageProperties().getXDeathHeader())
-                .as("recorrido de %s hasta la DLQ", messageId)
-                .extracting(paso -> paso.get("queue"), paso -> paso.get("reason"), paso -> paso.get("count"))
-                .containsExactly(tuple(workQueue, "rejected", 1L));
+        assertThat(muerto.getMessageProperties().getHeaders())
+                .as("diagnóstico de %s en la DLQ", messageId)
+                .containsEntry("x-death-reason", reason)
+                .containsEntry("x-retry-count", 0)
+                .containsKeys("x-exception-class", "x-stacktrace", "x-failed-at");
+        return muerto;
     }
 
     private Message awaitMessage(String queue, String descripcion, Predicate<Message> buscado, Duration timeout) {

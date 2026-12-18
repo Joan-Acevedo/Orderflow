@@ -7,6 +7,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 
+import com.orderflow.messaging.dlq.DeadLetterPublisher;
+import com.orderflow.messaging.dlq.DeadLetterReason;
 import com.orderflow.messaging.retry.RetryScheduler;
 import com.rabbitmq.client.Channel;
 
@@ -25,10 +27,13 @@ import io.micrometer.core.instrument.MeterRegistry;
  * ADR-010). Los consumidores no participan en esa decisión: lanzan y ya está.
  *
  * <ul>
- *   <li>Transitorio: el {@link RetryScheduler} deja una copia esperando en su escalón y el original
- *       se confirma.
- *   <li>Permanente, sin reintentos por gastar, o sin copia a salvo: {@code basicNack} con
- *       {@code requeue=false}, y el mensaje sale al DLX declarado en los argumentos de la cola.
+ *   <li>Transitorio con reintentos por gastar: el {@link RetryScheduler} deja una copia esperando
+ *       en su escalón y el original se confirma.
+ *   <li>Permanente, sin reintentos por gastar, o sin copia de retry a salvo: el {@link
+ *       DeadLetterPublisher} deja en la DLQ una copia que dice por qué (ADR-012) y el original se
+ *       confirma.
+ *   <li>Si tampoco esa copia queda a salvo: {@code basicNack} con {@code requeue=false}, y el
+ *       mensaje sale al DLX declarado en los argumentos de la cola, sin diagnóstico pero entero.
  * </ul>
  *
  * <p>Nunca se devuelve a la cola: con una excepción persistente es el bucle infinito clásico de
@@ -49,11 +54,14 @@ public class ManualAckDispatcher {
 
     private final ErrorClassifier classifier;
     private final RetryScheduler retry;
+    private final DeadLetterPublisher deadLetters;
     private final MeterRegistry meters;
 
-    public ManualAckDispatcher(ErrorClassifier classifier, RetryScheduler retry, MeterRegistry meters) {
+    public ManualAckDispatcher(
+            ErrorClassifier classifier, RetryScheduler retry, DeadLetterPublisher deadLetters, MeterRegistry meters) {
         this.classifier = classifier;
         this.retry = retry;
+        this.deadLetters = deadLetters;
         this.meters = meters;
     }
 
@@ -64,7 +72,7 @@ public class ManualAckDispatcher {
     }
 
     /**
-     * Ejecuta el manejador y confirma, aparta para después o rechaza según el resultado.
+     * Ejecuta el manejador y confirma, aparta para después o manda a la DLQ según el resultado.
      *
      * @throws IOException si el propio ack/nack falla contra el broker; en ese caso el mensaje
      *     queda sin confirmar y RabbitMQ lo reentregará al cerrarse el canal — lo absorbe la
@@ -79,24 +87,11 @@ public class ManualAckDispatcher {
             case ProcessingOutcome.Ok ok -> channel.basicAck(deliveryTag, false);
             case ProcessingOutcome.Permanent permanente -> {
                 contarFallo(consumerName, KIND_PERMANENT);
-                aLaDlq(consumerName, message, channel, KIND_PERMANENT, permanente.cause());
+                aLaDlq(consumerName, message, channel, DeadLetterReason.PERMANENT, permanente.cause());
             }
             case ProcessingOutcome.Transient transitorio -> {
                 contarFallo(consumerName, KIND_TRANSIENT);
-                Optional<String> escalon = retry.schedule(consumerName, message);
-                if (escalon.isPresent()) {
-                    log.warn(
-                            "consumer={} falló procesando type={} message_id={} kind={}; se reintenta en {}",
-                            consumerName,
-                            message.getMessageProperties().getType(),
-                            message.getMessageProperties().getMessageId(),
-                            KIND_TRANSIENT,
-                            escalon.get(),
-                            transitorio.cause());
-                    channel.basicAck(deliveryTag, false);
-                } else {
-                    aLaDlq(consumerName, message, channel, KIND_TRANSIENT, transitorio.cause());
-                }
+                reintentarOALaDlq(consumerName, message, channel, transitorio.cause());
             }
         }
     }
@@ -108,6 +103,28 @@ public class ManualAckDispatcher {
         } catch (RuntimeException e) {
             return classifier.classify(e);
         }
+    }
+
+    private void reintentarOALaDlq(String consumerName, Message message, Channel channel, RuntimeException causa)
+            throws IOException {
+        if (retry.exhausted(message)) {
+            aLaDlq(consumerName, message, channel, DeadLetterReason.RETRIES_EXHAUSTED, causa);
+            return;
+        }
+        Optional<String> escalon = retry.schedule(consumerName, message);
+        if (escalon.isEmpty()) {
+            aLaDlq(consumerName, message, channel, DeadLetterReason.RETRY_UNAVAILABLE, causa);
+            return;
+        }
+        log.warn(
+                "consumer={} falló procesando type={} message_id={} kind={}; se reintenta en {}",
+                consumerName,
+                message.getMessageProperties().getType(),
+                message.getMessageProperties().getMessageId(),
+                KIND_TRANSIENT,
+                escalon.get(),
+                causa);
+        channel.basicAck(message.getMessageProperties().getDeliveryTag(), false);
     }
 
     /**
@@ -122,16 +139,43 @@ public class ManualAckDispatcher {
                 .increment();
     }
 
-    private static void aLaDlq(
-            String consumerName, Message message, Channel channel, String kind, RuntimeException causa)
+    private void aLaDlq(
+            String consumerName, Message message, Channel channel, DeadLetterReason reason, RuntimeException causa)
             throws IOException {
+        long deliveryTag = message.getMessageProperties().getDeliveryTag();
         log.error(
-                "consumer={} falló procesando type={} message_id={} kind={}; va a la DLQ",
+                "consumer={} falló procesando type={} message_id={} reason={}; va a la DLQ",
                 consumerName,
                 message.getMessageProperties().getType(),
                 message.getMessageProperties().getMessageId(),
-                kind,
+                reason.headerValue(),
                 causa);
-        channel.basicNack(message.getMessageProperties().getDeliveryTag(), false, false);
+        if (copiaEnLaDlq(message, reason, causa)) {
+            channel.basicAck(deliveryTag, false);
+            return;
+        }
+        // sin copia a salvo, confirmar lo borraría: el DLX de la cola lo lleva igual, sin diagnóstico
+        log.error(
+                "consumer={} message_id={}: no quedó copia con diagnóstico en la DLQ; se rechaza para el DLX de la cola",
+                consumerName,
+                message.getMessageProperties().getMessageId());
+        channel.basicNack(deliveryTag, false, false);
+    }
+
+    /**
+     * Ninguna excepción de aquí puede subir: con ack manual, el mensaje se quedaría sin ack ni nack
+     * ocupando un hueco del prefetch hasta que se cerrara el canal. Una excepción con un {@code
+     * toString} roto basta para provocarlo al montar la traza.
+     */
+    private boolean copiaEnLaDlq(Message message, DeadLetterReason reason, RuntimeException causa) {
+        try {
+            return deadLetters.publish(message, reason, causa);
+        } catch (RuntimeException e) {
+            log.error(
+                    "No se pudo preparar la copia de message_id={} para la DLQ",
+                    message.getMessageProperties().getMessageId(),
+                    e);
+            return false;
+        }
     }
 }

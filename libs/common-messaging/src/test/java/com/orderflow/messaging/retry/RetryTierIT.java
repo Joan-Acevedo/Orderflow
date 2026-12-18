@@ -183,8 +183,8 @@ class RetryTierIT extends AbstractIntegrationTest {
     void dispatch_conUnFalloPermanente_vaALaDlqSinPasarPorNingunEscalon() {
         publicar(JSON_ROTO, "msg-roto");
 
-        // x-death con un solo rechazo, en la cola de trabajo: no vino de ningún escalón
-        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, "msg-roto", ESPERA);
+        // x-retry-count=0: no vino de ningún escalón
+        amqp.awaitDeadLetteredAtFirstAttempt(DLQ, "msg-roto", "permanent", ESPERA);
 
         assertThat(ENTREGAS).hasSize(1);
         assertThat(meters.find(RetryScheduler.METRIC_RETRY).counters()).isEmpty();
@@ -221,7 +221,7 @@ class RetryTierIT extends AbstractIntegrationTest {
         try {
             publicar(FALLA_SIEMPRE, "msg-sin-cola");
 
-            amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, "msg-sin-cola", ESPERA);
+            amqp.awaitDeadLetteredAtFirstAttempt(DLQ, "msg-sin-cola", "retry-unavailable", ESPERA);
             assertThat(ENTREGAS).hasSize(1);
             assertThat(reintentos("100ms")).isZero();
         } finally {
@@ -236,7 +236,7 @@ class RetryTierIT extends AbstractIntegrationTest {
         try {
             publicar(FALLA_SIEMPRE, "msg-sin-exchange");
 
-            amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, "msg-sin-exchange", ESPERA);
+            amqp.awaitDeadLetteredAtFirstAttempt(DLQ, "msg-sin-exchange", "retry-unavailable", ESPERA);
             assertThat(ENTREGAS).hasSize(1);
         } finally {
             admin.initialize();
