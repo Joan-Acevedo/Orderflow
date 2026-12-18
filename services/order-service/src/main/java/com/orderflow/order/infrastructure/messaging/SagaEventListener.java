@@ -25,7 +25,7 @@ import com.orderflow.messaging.listener.PermanentProcessingException;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.order.application.ApplySagaEventService;
 import com.orderflow.order.application.SagaEventCommand;
-import com.orderflow.order.domain.OrderStatus;
+import com.orderflow.order.domain.SagaTransition;
 import com.rabbitmq.client.Channel;
 
 /**
@@ -33,8 +33,8 @@ import com.rabbitmq.client.Channel;
  * {@code order-service} recibe de vuelta todo lo que provocó y así es el único que conoce el
  * estado agregado de la orden.
  *
- * <p>Aquí solo se traduce: qué tipo de evento es, de qué orden habla y a qué estado aspira.
- * Si la orden puede ir a ese estado lo decide el dominio, dentro de
+ * <p>Aquí solo se traduce: qué tipo de evento es, de qué orden habla y qué transición provoca.
+ * Si llega a tiempo, antes o después de su momento lo decide el dominio, dentro de
  * {@link ApplySagaEventService}. El ack lo lleva el {@link ManualAckDispatcher} (invariante 3) y
  * el efecto pasa por el {@link IdempotentHandler} (invariante 2).
  */
@@ -79,7 +79,7 @@ public class SagaEventListener {
     }
 
     /**
-     * Traduce el evento al estado al que lleva (docs/PLAN.md §4.4). El {@code switch} sobre el
+     * Traduce el evento a la transición que provoca (docs/PLAN.md §4.4). El {@code switch} sobre el
      * tipo es exhaustivo por diseño: si mañana llega un evento de inventario o de pago que este
      * servicio no conoce, cae en el {@code default} y se descarta explícitamente en vez de
      * romper.
@@ -93,7 +93,8 @@ public class SagaEventListener {
         return switch (type) {
             case InventoryReservedV1.TYPE -> {
                 EventEnvelope<InventoryReservedV1> sobre = EventJson.readEnvelope(cuerpo, InventoryReservedV1.class);
-                yield Optional.of(comando(sobre, sobre.data().orderId(), OrderStatus.INVENTORY_RESERVED, null, cuerpo));
+                yield Optional.of(
+                        comando(sobre, sobre.data().orderId(), SagaTransition.INVENTORY_RESERVED, null, cuerpo));
             }
             case InventoryReservationFailedV1.TYPE -> {
                 EventEnvelope<InventoryReservationFailedV1> sobre =
@@ -101,21 +102,21 @@ public class SagaEventListener {
                 yield Optional.of(comando(
                         sobre,
                         sobre.data().orderId(),
-                        OrderStatus.CANCELLED,
+                        SagaTransition.INVENTORY_RESERVATION_FAILED,
                         sobre.data().reason().name(),
                         cuerpo));
             }
             case PaymentSucceededV1.TYPE -> {
                 EventEnvelope<PaymentSucceededV1> sobre = EventJson.readEnvelope(cuerpo, PaymentSucceededV1.class);
-                yield Optional.of(comando(sobre, sobre.data().orderId(), OrderStatus.CONFIRMED, null, cuerpo));
+                yield Optional.of(
+                        comando(sobre, sobre.data().orderId(), SagaTransition.PAYMENT_SUCCEEDED, null, cuerpo));
             }
             case PaymentFailedV1.TYPE -> {
                 EventEnvelope<PaymentFailedV1> sobre = EventJson.readEnvelope(cuerpo, PaymentFailedV1.class);
-                // COMPENSATING, no CANCELLED: la orden no se cierra hasta que el stock vuelva
                 yield Optional.of(comando(
                         sobre,
                         sobre.data().orderId(),
-                        OrderStatus.COMPENSATING,
+                        SagaTransition.PAYMENT_FAILED,
                         sobre.data().reason().name(),
                         cuerpo));
             }
@@ -124,7 +125,7 @@ public class SagaEventListener {
                 yield Optional.of(comando(
                         sobre,
                         sobre.data().orderId(),
-                        OrderStatus.CANCELLED,
+                        SagaTransition.INVENTORY_RELEASED,
                         sobre.data().reason(),
                         cuerpo));
             }
@@ -133,8 +134,15 @@ public class SagaEventListener {
     }
 
     private static <T extends EventData> SagaEventCommand comando(
-            EventEnvelope<T> sobre, UUID orderId, OrderStatus destino, String reason, String cuerpo) {
+            EventEnvelope<T> sobre, UUID orderId, SagaTransition transicion, String reason, String cuerpo) {
         return new SagaEventCommand(
-                sobre.type(), orderId, destino, reason, sobre.correlationId(), sobre.id(), sobre.traceparent(), cuerpo);
+                sobre.type(),
+                orderId,
+                transicion,
+                reason,
+                sobre.correlationId(),
+                sobre.id(),
+                sobre.traceparent(),
+                cuerpo);
     }
 }

@@ -91,8 +91,8 @@ public class Order {
     }
 
     /**
-     * Aplica una transición validada por la máquina de estados (§4.4). Una transición ilegal
-     * significa evento fuera de orden: quien consume decide registrarlo e ignorarlo.
+     * Aplica una transición validada por la máquina de estados (§4.4). La saga clasifica antes cada
+     * evento con {@link SagaTransition#arrivalAt}, así que si aquí llega una ilegal es un bug.
      */
     public void transitionTo(OrderStatus target) {
         if (!status.canTransitionTo(target)) {
