@@ -181,6 +181,7 @@ Escalones de retry (uno por cola de trabajo, x-message-ttl por escalón)
 Dead letters (sin consumidor: se acumulan y se ven en métricas)
   q.<cola>.dlq         ← orderflow.dlx con rk=q.<cola>.dlq
                          (copia con diagnóstico, ADR-012; el DLX de la cola queda de respaldo)
+                         replay → orderflow.retry-return con rk=q.<cola> (ADR-013)
 ```
 
 **Por qué un escalón = una cola, y no TTL por mensaje en una sola cola** (ADR-005): RabbitMQ solo expira mensajes cuando llegan a la **cabeza** de la cola. Con TTL por mensaje en una cola única, un mensaje con TTL de 10 min bloquea detrás de sí a uno de 5 s (*head-of-line blocking*). Con una cola por escalón, cada cola tiene TTL uniforme y el problema desaparece. Alternativa descartada: plugin `rabbitmq_delayed_message_exchange` (dependencia de plugin y se pierde la visibilidad por escalón en las métricas).
@@ -493,10 +494,10 @@ La copia no lleva el historial del broker (`x-death`…): RabbitMQ 4 descarta el
 
 **Circuit breaker** (Resilience4j) alrededor del cliente del gateway en `payment-service`: `slidingWindowSize=20`, `failureRateThreshold=50`, `waitDurationInOpenState=10s`, `permittedNumberOfCallsInHalfOpenState=3`. Con el circuito **abierto** el error se clasifica como transitorio → el mensaje va al escalón de retry en vez de martillar el gateway. Métrica y panel de Grafana con el estado del circuito.
 
-**Administración de la DLQ (RF-10):** la DLQ **no tiene consumidor** (así se acumula y se ve en métricas y alertas).
+**Administración de la DLQ (RF-10, ADR-013):** la DLQ **no tiene consumidor** (así se acumula y se ve en métricas y alertas). El endpoint vive en `order-service`, el único con HTTP, y administra las cuatro DLQ. El mecanismo está en `common-messaging` (`DeadLetterBrowser`, `DeadLetterReplayer`). Las dos rutas solo aceptan colas `*.dlq` (400 si no) y responden 404 si la cola no existe.
 
-- `GET /api/v1/admin/dlq/{queue}?limit=10` → *peek* vía API HTTP de management de RabbitMQ (`ackmode=ack_requeue_true`), devuelve payload + headers de diagnóstico.
-- `POST /api/v1/admin/dlq/{queue}/replay?count=n` → `basicGet(autoAck=false)` → republica al exchange y routing key originales con `x-retry-count` en 0 y `x-replayed-at` → `basicAck`. Si el proceso muere entre republicar y el ack, el mensaje se reprocesa: **la idempotencia lo cubre**. Documentar, no esconder.
+- `GET /api/v1/admin/dlq/{queue}?limit=10` (máx. 100) → *peek* vía API HTTP de management de RabbitMQ (`ackmode=ack_requeue_true`). Devuelve, en el orden de la cola, `messageId`, `type`, `deathReason` (null en los que llegaron por el DLX nativo), todos los headers y el payload. No consume: los mensajes vuelven a su sitio marcados como `redelivered`.
+- `POST /api/v1/admin/dlq/{queue}/replay?count=1` (máx. 100) → `basicGet(autoAck=false)` → copia confirmada (confirm + `mandatory`) a `orderflow.retry-return` con rk `q.<cola>` → `basicAck`. Va **solo a la cola que falló**: republicar a `x-original-*` lo repartiría a todos los consumidores de ese `type`. La copia pierde el diagnóstico y el historial del broker, lleva `x-retry-count=0` y `x-replayed-at`, y conserva `message_id`, `type`, `traceparent` y `x-original-*`. Si el broker no acepta la copia: `basicNack(requeue=true)`, el replay se para y se responde 503 con lo ya republicado. Si el proceso muere entre el confirm y el ack, el mensaje queda en la cola de trabajo y en la DLQ: **la idempotencia lo cubre**. Documentado en ADR-013, no escondido.
 
 **Simulador de pagos con fallos deterministas** (clave para que la demo sea reproducible):
 
@@ -560,7 +561,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..012.md
+    ├── adr/ADR-000..013.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -847,7 +848,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-07 | S3 | `RetryTierIT` |
 | RF-08 | S3 | `RetryAndDlqIT` (payment-service) + `DeadLetterIT` (common-messaging) |
 | RF-09 | S3 | `CompensationTest` |
-| RF-10 | S3 | `DlqAdminIT` |
+| RF-10 | S3 | `DlqAdminIT` (order-service) + `DeadLetterReplayerTest` (common-messaging) |
 | RF-11 | S3 | `SagaTimeoutTest` |
 | RF-12 | S2 | `OrderTimelineIT` |
 | RF-13 | S4 | `NotificationIT` (MailHog) |

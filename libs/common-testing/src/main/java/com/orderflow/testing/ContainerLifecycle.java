@@ -1,16 +1,17 @@
 package com.orderflow.testing;
 
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.time.Duration;
+import java.util.concurrent.Callable;
 
 import org.awaitility.Awaitility;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.ContainerState;
+import org.testcontainers.containers.RabbitMQContainer;
 
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.exception.NotModifiedException;
+import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.ConnectionFactory;
 
 /**
  * Para y arranca un contenedor de Testcontainers sin recrearlo: es el "matar la dependencia"
@@ -22,8 +23,12 @@ import com.github.dockerjava.api.exception.NotModifiedException;
  * reasigna un puerto efímero nuevo al arrancar y la aplicación quedaría hablándole a un puerto
  * muerto (síntoma real observado: {@code Connection refused} indefinido tras "levantar" el broker).
  *
- * <p>{@link #start} no vuelve hasta que el puerto acepta conexiones TCP: que Docker reporte el
- * contenedor "running" no significa que el servicio de dentro ya escuche.
+ * <p>{@link #start} no vuelve hasta que un cliente de verdad completa la conexión. No basta con que
+ * el puerto del host acepte TCP: el proxy de puertos de Docker lo acepta en cuanto el contenedor
+ * está "running", aunque dentro no escuche nadie, y cierra al primer byte. Con esa espera, la clase
+ * de test que venía después recibía un {@code EOFException} en el handshake AMQP con el broker aún
+ * arrancando (síntoma real: {@code DlqAdminIT} fallaba entero en CI, detrás de
+ * {@code OutboxAtomicityIT}).
  */
 public final class ContainerLifecycle {
 
@@ -40,8 +45,10 @@ public final class ContainerLifecycle {
         esperarEstadoDocker(container, false);
     }
 
-    /** Arranca el contenedor y espera a que su primer puerto expuesto acepte conexiones. */
+    /** Arranca el contenedor y espera a que acepte clientes de verdad, no solo TCP. */
     public static void start(ContainerState container) {
+        // antes de tocar Docker: con un tipo desconocido no hay forma honesta de decir "listo"
+        Callable<Boolean> aceptaClientes = clienteDe(container);
         try {
             docker().startContainerCmd(container.getContainerId()).exec();
         } catch (NotModifiedException yaEstabaCorriendo) {
@@ -49,7 +56,36 @@ public final class ContainerLifecycle {
             // llamarse siempre sin saber si el test ya levantó el contenedor
         }
         esperarEstadoDocker(container, true);
-        esperarPuertoAbierto(container.getHost(), container.getFirstMappedPort());
+        Awaitility.await("el contenedor %s acepta clientes".formatted(container.getContainerId()))
+                .atMost(ESPERA_MAXIMA)
+                .pollInterval(Duration.ofMillis(250))
+                // mientras arranca, el intento falla con EOF o "connection refused": se reintenta
+                .ignoreExceptions()
+                .until(aceptaClientes);
+    }
+
+    private static Callable<Boolean> clienteDe(ContainerState container) {
+        if (container instanceof RabbitMQContainer broker) {
+            // RabbitMQ abre el listener AMQP el último, después del HTTP de management: si un
+            // cliente AMQP conecta, la API de management ya responde (ContainerLifecycleIT)
+            return () -> aceptaConexionAmqp(broker);
+        }
+        throw new IllegalArgumentException(
+                "ContainerLifecycle no sabe cuándo %s acepta clientes: añade aquí su comprobación con un cliente real"
+                        .formatted(container.getClass().getSimpleName()));
+    }
+
+    private static boolean aceptaConexionAmqp(RabbitMQContainer broker) throws Exception {
+        ConnectionFactory factory = new ConnectionFactory();
+        factory.setHost(broker.getHost());
+        factory.setPort(broker.getAmqpPort());
+        factory.setUsername(broker.getAdminUsername());
+        factory.setPassword(broker.getAdminPassword());
+        factory.setAutomaticRecoveryEnabled(false);
+        factory.setConnectionTimeout(1_000);
+        try (Connection conexion = factory.newConnection("container-lifecycle")) {
+            return conexion.isOpen();
+        }
     }
 
     private static void esperarEstadoDocker(ContainerState container, boolean corriendo) {
@@ -65,21 +101,6 @@ public final class ContainerLifecycle {
                                 .getState()
                                 .getRunning())
                         == corriendo);
-    }
-
-    private static void esperarPuertoAbierto(String host, int puerto) {
-        Awaitility.await("el servicio acepta conexiones en " + host + ":" + puerto)
-                .atMost(ESPERA_MAXIMA)
-                .pollInterval(Duration.ofMillis(250))
-                .ignoreExceptions()
-                .until(() -> {
-                    try (Socket socket = new Socket()) {
-                        socket.connect(new InetSocketAddress(host, puerto), 1_000);
-                        return true;
-                    } catch (IOException noEscuchaAun) {
-                        return false;
-                    }
-                });
     }
 
     private static DockerClient docker() {

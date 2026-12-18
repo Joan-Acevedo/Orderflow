@@ -57,6 +57,23 @@ public final class OrderflowTopology {
         return workQueue + DLQ_SUFFIX;
     }
 
+    /**
+     * La cola de trabajo de una DLQ: el camino inverso de {@link #deadLetterQueueOf}. El replay
+     * devuelve ahí lo que saca de la DLQ (ADR-013).
+     *
+     * @throws IllegalArgumentException si el nombre no es el de una DLQ: tratar una cola de trabajo
+     *     como DLQ la vaciaría en sí misma
+     */
+    public static String workQueueOf(String deadLetterQueue) {
+        if (deadLetterQueue == null
+                || !deadLetterQueue.endsWith(DLQ_SUFFIX)
+                || deadLetterQueue.length() == DLQ_SUFFIX.length()) {
+            throw new IllegalArgumentException(
+                    "'%s' no es una DLQ: su nombre tiene que acabar en %s".formatted(deadLetterQueue, DLQ_SUFFIX));
+        }
+        return deadLetterQueue.substring(0, deadLetterQueue.length() - DLQ_SUFFIX.length());
+    }
+
     /** Cola en la que un mensaje de {@code workQueue} espera {@code ttl} antes de volver a ella. */
     public static String retryQueueOf(String workQueue, Duration ttl) {
         return workQueue + RETRY_INFIX + tierName(ttl);
