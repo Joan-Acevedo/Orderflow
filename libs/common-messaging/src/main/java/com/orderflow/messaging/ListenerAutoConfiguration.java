@@ -1,5 +1,7 @@
 package com.orderflow.messaging;
 
+import java.time.Clock;
+
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -9,6 +11,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 
+import com.orderflow.messaging.amqp.ConfirmedPublisher;
+import com.orderflow.messaging.dlq.DeadLetterPublisher;
 import com.orderflow.messaging.listener.ErrorClassifier;
 import com.orderflow.messaging.listener.ListenerInvariantsVerifier;
 import com.orderflow.messaging.listener.ManualAckDispatcher;
@@ -20,8 +24,8 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /**
  * Cablea el consumo de mensajes: el ack manual compartido (tarea 2.5) con su clasificación de
- * errores (tarea 3.1) y sus escalones de retry (tarea 3.2), y la verificación del invariante 3 al
- * arrancar.
+ * errores (tarea 3.1), sus escalones de retry (tarea 3.2) y su DLQ con diagnóstico (tarea 3.3), y
+ * la verificación del invariante 3 al arrancar.
  *
  * <p>La verificación se activa en cuanto el servicio está conectado al broker, aunque hoy no
  * tenga ningún {@code @RabbitListener}. Es deliberado: la política de consumo es una propiedad
@@ -47,7 +51,12 @@ public class ListenerAutoConfiguration {
         // Mismo respaldo que el IdempotentHandler: sin actuator la métrica no se exporta, pero el
         // consumo no puede depender de que alguien la mire.
         MeterRegistry meters = meterRegistry.getIfAvailable(SimpleMeterRegistry::new);
+        // un solo publicador con confirm para las dos copias que se apartan antes del ack
+        ConfirmedPublisher publisher = new ConfirmedPublisher(rabbitTemplate);
         return new ManualAckDispatcher(
-                new ErrorClassifier(), new RetryScheduler(rabbitTemplate, retry, meters), meters);
+                new ErrorClassifier(),
+                new RetryScheduler(publisher, retry, meters),
+                new DeadLetterPublisher(publisher, Clock.systemUTC()),
+                meters);
     }
 }

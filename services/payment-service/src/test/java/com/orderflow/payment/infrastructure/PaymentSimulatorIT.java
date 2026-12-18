@@ -218,25 +218,8 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
         assertThat(enLaDlq()).isZero();
     }
 
-    @Test
-    void inventoryReserved_siElGatewayNuncaResponde_agotaLosReintentosSinDarElCobroPorFallido() {
-        UUID orderId = UUID.randomUUID();
-        EventEnvelope<InventoryReservedV1> reserva = unaReserva(orderId, "9999.00");
-
-        publicar(reserva);
-
-        Message muerto = amqp.awaitMessageContaining(DLQ, orderId.toString(), ESPERA);
-        assertThat(muerto.getMessageProperties().getMessageId()).isEqualTo(reserva.id());
-        assertThat(muerto.getMessageProperties().getHeaders())
-                .as("pasó por los cuatro escalones")
-                .containsEntry("x-retry-count", 4);
-        // Un timeout no dice que el cobro fallara, dice que no se sabe. Emitir payment.failed
-        // compensaría una orden que quizá esté cobrada.
-        assertThat(outbox.rowsOf(orderId.toString())).isEmpty();
-        assertThat(cobrosDe(orderId)).isZero();
-        // sin marca: un replay desde la DLQ tiene que volver a intentarlo, no descartarse
-        assertThat(marcado(reserva.id())).isFalse();
-    }
+    // El gateway que no responde nunca (importe > 5000) es RF-08 y tiene su propio test:
+    // RetryAndDlqIT, que además comprueba el diagnóstico que llega a la DLQ.
 
     @Test
     void inventoryReserved_siElGatewayRespondeAlCuartoIntento_cobraUnaSolaVez() {
@@ -282,6 +265,6 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
 
         enviarALaCola("inventory.released.v1", messageId, "{}");
 
-        amqp.awaitRejectedAtFirstAttempt(COLA, DLQ, messageId, ESPERA);
+        amqp.awaitDeadLetteredAtFirstAttempt(DLQ, messageId, "permanent", ESPERA);
     }
 }
