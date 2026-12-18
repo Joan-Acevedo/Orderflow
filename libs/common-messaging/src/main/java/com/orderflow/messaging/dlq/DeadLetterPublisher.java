@@ -45,11 +45,15 @@ public class DeadLetterPublisher {
     /** Marca el final de un header cortado, para que nadie lo lea como la traza entera. */
     public static final String TRUNCATION_MARK = "... [truncado]";
 
+    /** Lo que esta clase escribe para explicar el fallo. El replay lo quita (ADR-013). */
+    public static final List<String> DIAGNOSTIC_HEADERS = List.of(
+            HEADER_REASON, HEADER_EXCEPTION_CLASS, HEADER_EXCEPTION_MESSAGE, HEADER_STACKTRACE, HEADER_FAILED_AT);
+
     /**
      * Los escribe el broker al mover un mensaje. RabbitMQ 4 descarta el {@code x-death} que
      * publica un cliente; copiar el resto dejaría un historial a medias que no cuadra.
      */
-    private static final List<String> HISTORIAL_DEL_BROKER = List.of(
+    public static final List<String> BROKER_HISTORY_HEADERS = List.of(
             "x-death",
             "x-first-death-queue",
             "x-first-death-reason",
@@ -75,7 +79,7 @@ public class DeadLetterPublisher {
     public boolean publish(Message message, DeadLetterReason reason, Throwable causa) {
         Throwable raiz = causaRaiz(causa);
         MessageBuilder copia = MessageBuilder.fromClonedMessage(message);
-        HISTORIAL_DEL_BROKER.forEach(copia::removeHeader);
+        BROKER_HISTORY_HEADERS.forEach(copia::removeHeader);
         OriginHeaders.stamp(copia, message)
                 .setHeader(HEADER_REASON, reason.headerValue())
                 .setHeader(HEADER_EXCEPTION_CLASS, raiz.getClass().getName())

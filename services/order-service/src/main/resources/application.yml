@@ -45,3 +45,10 @@ orderflow:
       poll-interval: 200ms
     exchange: orderflow.events
     batch-size: 100
+  # Peek y replay de las DLQ de los cuatro servicios (ADR-013): este es el único servicio con HTTP.
+  # La API de management usa las credenciales de spring.rabbitmq, que necesitan el tag management.
+  dlq:
+    admin:
+      enabled: true
+      # mismas variables que el compose y que la conexión AMQP de arriba
+      management-url: ${ORDERFLOW_RABBITMQ_MGMT_URL:http://${ORDERFLOW_RABBITMQ_HOST:localhost}:${ORDERFLOW_RABBITMQ_MGMT_PORT:15672}}
