@@ -79,6 +79,26 @@ class OrderTest {
         assertThat(desde.canTransitionTo(hacia)).isFalse();
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "PENDING,            INVENTORY_RESERVED, true",
+        // a través de INVENTORY_RESERVED: los caminos de más de un paso cuentan
+        "PENDING,            COMPENSATING,       true",
+        "PENDING,            CONFIRMED,          true",
+        "INVENTORY_RESERVED, CANCELLED,          true",
+        // no es reflexiva: un estado no se precede a sí mismo
+        "PENDING,            PENDING,            false",
+        "INVENTORY_RESERVED, PENDING,            false",
+        // ramas distintas: de la compensación no se vuelve al cobro
+        "COMPENSATING,       CONFIRMED,          false",
+        "CONFIRMED,          CANCELLED,          false",
+        "CANCELLED,          INVENTORY_RESERVED, false",
+    })
+    void precedes_segunLosCaminosDeLaMaquina_diceSiSePuedeLlegar(
+            OrderStatus desde, OrderStatus hacia, boolean esperado) {
+        assertThat(desde.precedes(hacia)).isEqualTo(esperado);
+    }
+
     @Test
     void transitionTo_enElAgregado_actualizaEstadoYMarcaDeTiempo() {
         Order order = unaOrden();

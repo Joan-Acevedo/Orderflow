@@ -341,7 +341,19 @@ COMPENSATING ── inventory.released ──────► CANCELLED
 CONFIRMED = terminal      CANCELLED = terminal
 ```
 
-Las transiciones se validan **en el dominio** (`Order.apply(event)` lanza `IllegalStateTransition`), no en el listener. Una transición inválida por evento fuera de orden **no** es un error: se registra en `order_event_log` como `IGNORED_OUT_OF_ORDER` y se hace ack. Que el sistema tolere desorden es parte de la garantía que se vende.
+Las transiciones se validan **en el dominio**, no en el listener. Un evento fuera de orden **no** es un error, pero no todos se tratan igual. Cambió en la tarea 3.2b (ADR-011): antes se ignoraba cualquier transición inválida.
+
+Cada evento es una transición concreta, con origen y destino (`SagaTransition`). Al llegar, se compara el estado actual con el de **origen**:
+
+| Llega | Cuándo | Qué se hace |
+|---|---|---|
+| a tiempo | la orden está en el origen | se aplica |
+| **adelantado** | el origen aún es alcanzable (`OrderStatus.precedes`) | se lanza una excepción transitoria → escalón de retry. Se revierte también la marca de `processed_message` |
+| **tardío** | el origen ya no es alcanzable | `IGNORED_OUT_OF_ORDER` en `order_event_log` y ack |
+
+Ejemplo: `payment.succeeded` con la orden en `PENDING` es adelantado (falta la reserva, que puede estar esperando en un escalón). El mismo evento con la orden en `CANCELLED` es tardío. Un adelantado cuyo predecesor no llega agota los escalones y acaba en la DLQ, visible y reprocesable. El timeline guarda desenlaces, no intentos: los intentos adelantados se revierten y solo se ven en métricas y logs. Que el sistema tolere el desorden es parte de la garantía que se vende.
+
+Hace falta el origen, y no solo el destino, porque `CANCELLED` tiene dos entradas. Mirando solo el destino, un `inventory.released` con la orden en `PENDING` la cancelaba.
 
 ### 4.5 inventory-service
 
@@ -537,7 +549,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..010.md
+    ├── adr/ADR-000..011.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 

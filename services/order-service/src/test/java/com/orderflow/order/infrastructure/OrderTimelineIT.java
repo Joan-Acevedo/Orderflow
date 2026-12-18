@@ -41,6 +41,8 @@ import com.orderflow.events.OrderConfirmedV1;
 import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.events.PaymentSucceededV1;
 import com.orderflow.events.Ulid;
+import com.orderflow.messaging.retry.RetryProperties;
+import com.orderflow.messaging.retry.RetryScheduler;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.testing.AbstractIntegrationTest;
 import com.orderflow.testing.AmqpProbe;
@@ -52,8 +54,12 @@ import com.orderflow.testing.OutboxProbe;
  * fuera de orden y se ignoraron.
  *
  * <p>El publicador del outbox se apaga: los eventos terminales se quedan en la tabla y el test
- * asierta sobre lo que la transacción escribió. {@code concurrency=1} para que la secuencia de
- * eventos de una misma saga se aplique en el orden en que se publica.
+ * asierta sobre lo que la transacción escribió.
+ *
+ * <p>{@code concurrency=1} solo ordena los mensajes dentro de este contexto. En la suite, otros
+ * contextos cacheados consumen la misma cola con más hilos, así que un test que depende del orden
+ * espera a que se aplique un evento antes de publicar el siguiente, o deja que el broker imponga
+ * el orden con un escalón de retry.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -75,11 +81,13 @@ class OrderTimelineIT extends AbstractIntegrationTest {
     private final RabbitAdmin admin;
     private final OutboxProbe outbox;
     private final AmqpProbe amqp;
+    private final RetryProperties retry;
 
-    OrderTimelineIT(TestRestTemplate http, RabbitTemplate rabbit, JdbcTemplate jdbc) {
+    OrderTimelineIT(TestRestTemplate http, RabbitTemplate rabbit, JdbcTemplate jdbc, RetryProperties retry) {
         this.http = http;
         this.rabbit = rabbit;
         this.jdbc = jdbc;
+        this.retry = retry;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
         this.outbox = new OutboxProbe(jdbc);
         this.amqp = new AmqpProbe(rabbit);
@@ -109,28 +117,44 @@ class OrderTimelineIT extends AbstractIntegrationTest {
     }
 
     private <T extends EventData> String publicar(UUID orderId, T data) {
-        EventEnvelope<T> sobre =
-                EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaprueba-01");
+        EventEnvelope<T> sobre = sobreDe(orderId, data);
+        rabbit.send(OrderflowTopology.EXCHANGE_EVENTS, sobre.type(), mensajeDe(sobre));
+        return sobre.id();
+    }
+
+    /**
+     * Deja el evento esperando en un escalón de retry de la saga, como si su primer intento hubiera
+     * fallado. El broker no lo devuelve a la cola de trabajo hasta que vence el TTL del escalón.
+     */
+    private <T extends EventData> String publicarEnEscalon(UUID orderId, T data, Duration escalon) {
+        EventEnvelope<T> sobre = sobreDe(orderId, data);
+        rabbit.send(OrderflowTopology.EXCHANGE_RETRY, OrderflowTopology.retryQueueOf(COLA, escalon), mensajeDe(sobre));
+        return sobre.id();
+    }
+
+    private static <T extends EventData> EventEnvelope<T> sobreDe(UUID orderId, T data) {
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaprueba-01");
+    }
+
+    private static Message mensajeDe(EventEnvelope<?> sobre) {
         MessageProperties props = new MessageProperties();
         props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
         props.setMessageId(sobre.id());
         props.setType(sobre.type());
-        rabbit.send(
-                OrderflowTopology.EXCHANGE_EVENTS,
-                sobre.type(),
-                new Message(EventJson.toJson(sobre).getBytes(StandardCharsets.UTF_8), props));
-        return sobre.id();
+        return new Message(EventJson.toJson(sobre).getBytes(StandardCharsets.UTF_8), props);
+    }
+
+    private static InventoryReservedV1 reservaDe(UUID orderId) {
+        return new InventoryReservedV1(
+                orderId,
+                UUID.randomUUID(),
+                List.of(new InventoryReservedV1.Line("SKU-SAGA", 2)),
+                new BigDecimal("31.00"),
+                "EUR");
     }
 
     private String publicarReservaDe(UUID orderId) {
-        return publicar(
-                orderId,
-                new InventoryReservedV1(
-                        orderId,
-                        UUID.randomUUID(),
-                        List.of(new InventoryReservedV1.Line("SKU-SAGA", 2)),
-                        new BigDecimal("31.00"),
-                        "EUR"));
+        return publicar(orderId, reservaDe(orderId));
     }
 
     /** Directo a la cola, sin pasar por los bindings: simula uno mal puesto. */
@@ -172,6 +196,21 @@ class OrderTimelineIT extends AbstractIntegrationTest {
                 orderId);
     }
 
+    /** Una línea por entrada, {@code tipo:origen→destino:desenlace}, para comparar secuencias enteras. */
+    private List<String> resumenDelTimeline(UUID orderId) {
+        return timelineEnBruto(orderId).stream()
+                .map(fila -> fila.get("event_type") + ":" + fila.get("from_status") + "→" + fila.get("to_status") + ":"
+                        + fila.get("outcome"))
+                .toList();
+    }
+
+    private int marcasDe(String messageId) {
+        return jdbc.queryForObject(
+                "SELECT count(*) FROM processed_message WHERE consumer_name = 'order.saga' AND message_id = ?",
+                Integer.class,
+                messageId);
+    }
+
     private JsonNode timelinePorApi(UUID orderId) {
         ResponseEntity<String> respuesta = http.getForEntity("/api/v1/orders/{id}/events", String.class, orderId);
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -205,9 +244,7 @@ class OrderTimelineIT extends AbstractIntegrationTest {
 
         // el estado terminal produce su evento por el outbox, en la misma transacción
         assertThat(eventoEnOutbox(orderId, OrderConfirmedV1.TYPE)).isPresent();
-        assertThat(timelineEnBruto(orderId))
-                .extracting(fila -> fila.get("event_type") + ":" + fila.get("from_status") + "→" + fila.get("to_status")
-                        + ":" + fila.get("outcome"))
+        assertThat(resumenDelTimeline(orderId))
                 .containsExactly(
                         "inventory.reserved.v1:PENDING→INVENTORY_RESERVED:APPLIED",
                         "payment.succeeded.v1:INVENTORY_RESERVED→CONFIRMED:APPLIED");
@@ -250,29 +287,80 @@ class OrderTimelineIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void saga_eventoFueraDeOrden_seRegistraComoIgnoradoYHaceAckSinRomperNada() {
+    void saga_pagoAdelantadoALaReserva_seReintentaYConfirmaLaOrden() {
         UUID orderId = crearOrden();
 
-        // un pago aceptado cuando la orden sigue en PENDING: PENDING no admite CONFIRMED
+        // La carrera de la 3.2b: la reserva falló aquí y espera en un escalón de retry, mientras
+        // payment-service ya cobró. Ignorar el pago dejaría la orden cobrada y en
+        // INVENTORY_RESERVED para siempre. El orden lo impone el broker y no los consumidores: la
+        // reserva no vuelve hasta que vence su TTL, y el pago, publicado directamente, se procesa
+        // antes aunque otro contexto de la suite consuma la cola con más hilos. Con el segundo
+        // escalón al pago aún le quedan reintentos cuando la reserva ya se ha aplicado.
+        publicarEnEscalon(orderId, reservaDe(orderId), retry.tiers().get(1));
         publicar(orderId, new PaymentSucceededV1(orderId, UUID.randomUUID(), new BigDecimal("31.00"), "AUTH-1"));
-        Awaitility.await("el evento fuera de orden queda registrado")
+
+        esperarEstado(orderId, "CONFIRMED");
+        // el intento adelantado no deja rastro en el timeline: se revirtió con su transacción
+        assertThat(resumenDelTimeline(orderId))
+                .containsExactly(
+                        "inventory.reserved.v1:PENDING→INVENTORY_RESERVED:APPLIED",
+                        "payment.succeeded.v1:INVENTORY_RESERVED→CONFIRMED:APPLIED");
+        assertThat(eventoEnOutbox(orderId, OrderConfirmedV1.TYPE)).isPresent();
+        assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void saga_pagoAdelantadoCuyaReservaNoLlega_agotaLosReintentosYAcabaEnLaDlq() {
+        UUID orderId = crearOrden();
+
+        String pago = publicar(
+                orderId, new PaymentSucceededV1(orderId, UUID.randomUUID(), new BigDecimal("31.00"), "AUTH-1"));
+
+        // Ignorarlo lo haría desaparecer; en la DLQ alguien lo ve y puede reprocesarlo cuando
+        // llegue la reserva. Esperar no es infinito: los mismos escalones que un fallo transitorio.
+        Message muerto = amqp.awaitMessageContaining(DLQ, orderId.toString(), ESPERA);
+        assertThat(muerto.getMessageProperties().getMessageId()).isEqualTo(pago);
+        assertThat(muerto.getMessageProperties().<Object>getHeader(RetryScheduler.HEADER_RETRY_COUNT))
+                .as("reintentos gastados antes de la DLQ")
+                .isEqualTo(retry.tiers().size());
+        assertThat(estadoDe(orderId)).isEqualTo("PENDING");
+        assertThat(timelineEnBruto(orderId)).isEmpty();
+        // cada intento revirtió también su marca: si una hubiera comiteado, el siguiente se habría
+        // descartado como duplicado en vez de volver a esperar
+        assertThat(marcasDe(pago)).isZero();
+    }
+
+    @Test
+    void saga_pagoTardioSobreUnaOrdenCancelada_seRegistraComoIgnoradoYNoSeReintenta() {
+        UUID orderId = crearOrden();
+        publicar(
+                orderId,
+                new InventoryReservationFailedV1(
+                        orderId,
+                        InventoryReservationFailedV1.Reason.OUT_OF_STOCK,
+                        List.of(new InventoryReservationFailedV1.MissingLine("SKU-SAGA", 2, 0))));
+        esperarEstado(orderId, "CANCELLED");
+
+        // el mismo tipo de evento que en PENDING se reintenta: desde CANCELLED no hay camino de
+        // vuelta a INVENTORY_RESERVED, así que esperar no lo arreglaría nunca
+        String pago = publicar(
+                orderId, new PaymentSucceededV1(orderId, UUID.randomUUID(), new BigDecimal("31.00"), "AUTH-1"));
+        Awaitility.await("el pago tardío queda registrado")
                 .atMost(ESPERA)
                 .pollInterval(Duration.ofMillis(250))
-                .untilAsserted(() -> assertThat(timelineEnBruto(orderId)).hasSize(1));
+                .untilAsserted(() -> assertThat(timelineEnBruto(orderId)).hasSize(2));
 
-        assertThat(timelineEnBruto(orderId)).singleElement().satisfies(fila -> {
+        assertThat(timelineEnBruto(orderId).get(1)).satisfies(fila -> {
+            assertThat(fila).containsEntry("event_type", PaymentSucceededV1.TYPE);
             assertThat(fila).containsEntry("outcome", "IGNORED_OUT_OF_ORDER");
-            assertThat(fila).containsEntry("from_status", "PENDING");
+            assertThat(fila).containsEntry("from_status", "CANCELLED");
             // no movió nada: por eso no hay estado de destino
             assertThat(fila.get("to_status")).isNull();
         });
-        assertThat(estadoDe(orderId)).isEqualTo("PENDING");
-        // tolerar el desorden es la garantía: ni se reintenta ni ensucia la DLQ
+        assertThat(estadoDe(orderId)).isEqualTo("CANCELLED");
+        // se confirmó al primer intento: marca comiteada y nada en la DLQ
+        assertThat(marcasDe(pago)).isEqualTo(1);
         assertThat(enLaDlq()).isZero();
-
-        // y la orden sigue viva: el evento que sí toca se aplica con normalidad
-        publicarReservaDe(orderId);
-        esperarEstado(orderId, "INVENTORY_RESERVED");
     }
 
     @Test
