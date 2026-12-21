@@ -4,7 +4,8 @@ import com.orderflow.payment.domain.GatewayOutcome;
 
 /**
  * Puerto hacia el proveedor de pago. Lo implementa el simulador determinista
- * (docs/PLAN.md §5.3); en el Sprint 3 se envuelve con el circuit breaker (tarea 3.5).
+ * (docs/PLAN.md §5.3), envuelto por el circuit breaker (ADR-014). Quien lo use recibe
+ * {@link GatewayOutcome.NotAttempted} cuando el circuito está abierto.
  */
 public interface PaymentGateway {
 

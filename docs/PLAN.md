@@ -492,7 +492,7 @@ Un JSON malformado no mejora esperando 10 minutos. Esta clasificación es el det
 
 La copia no lleva el historial del broker (`x-death`…): RabbitMQ 4 descarta el que publica un cliente.
 
-**Circuit breaker** (Resilience4j) alrededor del cliente del gateway en `payment-service`: `slidingWindowSize=20`, `failureRateThreshold=50`, `waitDurationInOpenState=10s`, `permittedNumberOfCallsInHalfOpenState=3`. Con el circuito **abierto** el error se clasifica como transitorio → el mensaje va al escalón de retry en vez de martillar el gateway. Métrica y panel de Grafana con el estado del circuito.
+**Circuit breaker** (Resilience4j, ADR-014) alrededor del cliente del gateway en `payment-service`: `slidingWindowSize=20`, `failureRateThreshold=50`, `waitDurationInOpenState=10s`, `permittedNumberOfCallsInHalfOpenState=3`. Cuenta como fallo lo que dice que el gateway no está sano (el timeout y las excepciones); una tarjeta rechazada es la respuesta de un gateway sano y no cuenta. Con el circuito **abierto** el gateway devuelve `GatewayOutcome.NotAttempted`, que se trata como transitorio → el mensaje va al escalón de retry en vez de martillar el gateway. Métrica `resilience4j.circuitbreaker.state{name, state}` desde la 3.5; el panel de Grafana, con la 4.3.
 
 **Administración de la DLQ (RF-10, ADR-013):** la DLQ **no tiene consumidor** (así se acumula y se ve en métricas y alertas). El endpoint vive en `order-service`, el único con HTTP, y administra las cuatro DLQ. El mecanismo está en `common-messaging` (`DeadLetterBrowser`, `DeadLetterReplayer`). Las dos rutas solo aceptan colas `*.dlq` (400 si no) y responden 404 si la cola no existe.
 
@@ -561,7 +561,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..013.md
+    ├── adr/ADR-000..014.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 

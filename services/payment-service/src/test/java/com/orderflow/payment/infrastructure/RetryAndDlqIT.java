@@ -25,9 +25,13 @@ import com.orderflow.events.InventoryReservedV1;
 import com.orderflow.messaging.retry.RetryProperties;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.payment.application.GatewayUnavailableException;
+import com.orderflow.payment.infrastructure.gateway.CircuitBreakingPaymentGateway;
 import com.orderflow.testing.AbstractIntegrationTest;
 import com.orderflow.testing.AmqpProbe;
 import com.orderflow.testing.OutboxProbe;
+
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 
 /**
  * RF-08, uno de los tests de docs/PLAN.md §7.2: el gateway no responde nunca, el cobro recorre los
@@ -62,14 +66,17 @@ class RetryAndDlqIT extends AbstractIntegrationTest {
     private final RabbitAdmin admin;
     private final OutboxProbe outbox;
     private final AmqpProbe amqp;
+    private final CircuitBreaker circuito;
 
-    RetryAndDlqIT(RabbitTemplate rabbit, JdbcTemplate jdbc, RetryProperties retry) {
+    RetryAndDlqIT(RabbitTemplate rabbit, JdbcTemplate jdbc, RetryProperties retry, CircuitBreakerRegistry circuitos) {
         this.rabbit = rabbit;
         this.jdbc = jdbc;
         this.retry = retry;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
         this.outbox = new OutboxProbe(jdbc);
         this.amqp = new AmqpProbe(rabbit);
+        this.circuito =
+                circuitos.find(CircuitBreakingPaymentGateway.CIRCUIT_BREAKER).orElseThrow();
     }
 
     @BeforeEach
@@ -79,6 +86,10 @@ class RetryAndDlqIT extends AbstractIntegrationTest {
         jdbc.update("DELETE FROM payment");
         jdbc.update("DELETE FROM outbox_event");
         jdbc.update("DELETE FROM processed_message");
+        // El circuito del gateway es del contexto, compartido con las demás clases de IT: los fallos
+        // que dejaron otras no deben abrirlo aquí (ADR-014). No reset(): no cancela el paso
+        // programado a HALF_OPEN.
+        circuito.transitionToClosedState();
     }
 
     @Test
