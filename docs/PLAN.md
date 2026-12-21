@@ -167,7 +167,7 @@ Exchanges
   orderflow.dlx           direct    durable   ← dead letter exchange
 
 Colas de trabajo (durables, ack manual, prefetch 10)
-  q.inventory.order-created     ← order.created.v1, payment.failed.v1
+  q.inventory.order-created     ← order.created.v1, payment.failed.v1, order.timed_out.v1
   q.payment.inventory-reserved  ← inventory.reserved.v1
   q.order.saga                  ← inventory.#, payment.#
   q.notification.order          ← order.#
@@ -231,6 +231,7 @@ Dead letters (sin consumidor: se acumulan y se ven en métricas)
 | `payment.failed.v1` | payment | `orderId`, `reason` (`CARD_DECLINED` / `INSUFFICIENT_FUNDS` / `GATEWAY_TIMEOUT`), `retriable` |
 | `order.confirmed.v1` | order | `orderId`, `confirmedAt` |
 | `order.cancelled.v1` | order | `orderId`, `reason`, `cancelledAt` |
+| `order.timed_out.v1` | order | `orderId`, `timedOutAt`. La saga venció; inventario devuelve lo apartado o deja una lápida (ADR-016) |
 
 ### 3.3 Versionado y compatibilidad (ADR-008)
 
@@ -379,6 +380,8 @@ CREATE TABLE stock_reservation (
 
 El `UNIQUE (order_id)` es la **segunda** línea de defensa contra duplicados: aunque fallara `processed_message`, la base impide una reserva doble. Idempotencia en dos capas — el mismo principio que en Reservo aplicarás con el constraint `EXCLUDE`.
 
+Desde la 3.7 (ADR-016) la tabla guarda también **lápidas**: si `order.timed_out.v1` llega antes que `order.created.v1`, se inserta una reserva `RELEASED` sin líneas (`lines = '[]'`). El `order.created.v1` tardío encuentra la fila y no aparta stock para una orden ya cancelada. Un informe que cuente reservas tiene que filtrarlas.
+
 ---
 
 ## 5. Los cuatro mecanismos núcleo (detalle de implementación)
@@ -518,7 +521,19 @@ Más `POST /api/v1/admin/simulator` para cambiar el modo en caliente durante el 
 - El estado agregado vive en `order-service`, que consume de vuelta todos los eventos (`q.order.saga`).
 - **Timeout de saga (RF-11):** job cada 30 s → órdenes en estado no terminal con `status_changed_at < now() - 2 min` → emitir compensación (`PENDING` → `CANCELLED(SAGA_TIMEOUT)`; `INVENTORY_RESERVED` → `COMPENSATING` + evento que dispara la liberación de stock). Con réplicas, envolver con **ShedLock** (pieza que se reutiliza en Reservo).
 - La compensación es **idempotente y conmutativa**: liberar una reserva ya liberada es un no-op que hace ack.
-- **Cómo quedó en la 3.6 (ADR-015).** `inventory-service` consume `payment.failed.v1` por `q.inventory.order-created`. Carga la reserva con `FOR UPDATE` y, si sigue `RESERVED`, bloquea el stock en orden de SKU, pasa `reserved → available`, deja la reserva `RELEASED` con `released_at` y escribe `inventory.released.v1` en el outbox, todo en la misma transacción. El estado de la reserva es la segunda capa de idempotencia: una liberación con otro `message_id` sobre una reserva ya liberada hace ack **sin reemitir** el evento. El `reason` de la liberación es el del pago (`CARD_DECLINED`…), y `order-service` lo copia a `order.cancelled.v1`. Un `payment.failed.v1` sin reserva es causalmente imposible y va a la DLQ al primer intento. Lo mismo un almacén descuadrado (`StockMismatchException`): con las filas bloqueadas, reintentar no lo arregla. **Límite:** es idempotente pero no conmutativa en sentido fuerte. Una liberación que llegara antes que la reserva iría a la DLQ, y la reserva posterior apartaría stock para una orden cancelada. Hoy no puede pasar; el timeout de la 3.7 desde `PENDING` crea ese caso y tendrá que resolverlo.
+- **Cómo quedó en la 3.6 (ADR-015).** `inventory-service` consume `payment.failed.v1` por `q.inventory.order-created`. Carga la reserva con `FOR UPDATE` y, si sigue `RESERVED`, bloquea el stock en orden de SKU, pasa `reserved → available`, deja la reserva `RELEASED` con `released_at` y escribe `inventory.released.v1` en el outbox, todo en la misma transacción. El estado de la reserva es la segunda capa de idempotencia: una liberación con otro `message_id` sobre una reserva ya liberada hace ack **sin reemitir** el evento. El `reason` de la liberación es el del pago (`CARD_DECLINED`…), y `order-service` lo copia a `order.cancelled.v1`. Un `payment.failed.v1` sin reserva es causalmente imposible y va a la DLQ al primer intento. Lo mismo un almacén descuadrado (`StockMismatchException`): con las filas bloqueadas, reintentar no lo arregla. **Límite:** es idempotente pero no conmutativa en sentido fuerte. Una liberación que llegara antes que la reserva iría a la DLQ, y la reserva posterior apartaría stock para una orden cancelada. Hoy no puede pasar; el timeout de la 3.7 desde `PENDING` crea ese caso y tendrá que resolverlo. *(Resuelto en la 3.7 con la lápida, ADR-016.)*
+- **Cómo quedó en la 3.7 (ADR-016).**
+  - **El job.** `SagaTimeoutJob` corre en `order-service` con `@Scheduled` (30 s) y `@SchedulerLock("saga-timeout")`, con ShedLock 6.12.0 (la 7.x arrastra Spring 7). Busca hasta 100 órdenes `PENDING`/`INVENTORY_RESERVED` con `status_changed_at` de hace más de 2 min y vence cada una en su propia transacción. La orden se carga con `FOR UPDATE` y se vuelve a comprobar que sigue parada: si un evento la movió entre medias, no se toca. Esa comprobación, y no ShedLock, es lo que hace inocuo que dos barridos coincidan. ShedLock solo evita trabajo repetido, y además suelta el cerrojo sin mirar quién lo tiene.
+  - **Lo que emite.** Desde `PENDING`, la orden pasa a `CANCELLED` y salen `order.timed_out.v1` y `order.cancelled.v1(SAGA_TIMEOUT)`. Desde `INVENTORY_RESERVED`, la orden pasa a `COMPENSATING` y sale `order.timed_out.v1`. El vencimiento queda en el timeline como una entrada más.
+  - **Inventario.** Consume `order.timed_out.v1`. Con la reserva `RESERVED`, la libera como en la 3.6 con `reason SAGA_TIMEOUT`, y la saga cierra `COMPENSATING → CANCELLED(SAGA_TIMEOUT)`. Con la reserva `RELEASED`, no hace nada. Sin reserva, deja la lápida de §4.5.
+  - **La tabla `shedlock`.** Usa `timestamptz` y la hora de la JVM (invariante 10).
+  - **En los tests.** El perfil `it` apaga el job. Solo lo enciende `SagaTimeoutIT`, que cierra su contexto al terminar.
+  - **Límite: una orden cancelada por timeout puede acabar cobrada.** Hay tres casos:
+    - `payment-service` estaba caído y al volver procesa el `inventory.reserved.v1` que tenía en cola;
+    - el cobro se salva en el tercer o cuarto escalón de retry (con 2 min, el umbral es menor que la escalera de 12 min 35 s);
+    - la orden vence en `PENDING` porque inventario estaba caído o `order.created.v1` no salía del outbox. Los dos eventos llegan a inventario en orden, así que la lápida no actúa: se reserva, se cobra y luego se devuelve el stock.
+
+    El cobro llega tarde y se ignora (ADR-011), y no hay reembolso. Queda para la tarea 3.7b.
 
 ---
 
@@ -562,7 +577,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..015.md
+    ├── adr/ADR-000..016.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -618,7 +633,7 @@ Estos cinco no se recortan nunca. Cada uno se enlaza desde el README:
 | Postgres caído durante la publicación | `pgContainer.stop()` … `start()` | los eventos siguen pendientes, nada se pierde |
 | Mensaje duplicado a mano | publicar el mismo `id` N veces | 1 efecto |
 | Mensaje envenenado (JSON roto) | publicar payload inválido | va a DLQ **al primer intento**, no reintenta 4 veces |
-| Saga estancada | matar `payment-service` | el timeout compensa y cancela la orden |
+| Saga estancada | matar `payment-service` | el timeout compensa y cancela la orden. Al volver, `payment-service` cobra la orden ya cancelada, hasta que exista el reembolso de la 3.7b (ADR-016) |
 
 Se ejecutan en un job separado de CI (`chaos`) porque son lentos. Van con tag JUnit `@Tag("chaos")`.
 
@@ -809,6 +824,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | 3.5 | Circuit breaker Resilience4j sobre el gateway + métrica de estado | 1.5 | — |
 | 3.6 | Compensación: `payment.failed` → liberar stock → `order.cancelled`, idempotente | 2.5 | RF-09 |
 | 3.7 | Timeout de saga con job programado (+ ShedLock) | 1.5 | RF-11 |
+| 3.7b | *Propuesta (ADR-016).* Que una orden vencida no quede cobrada: `payment-service` consume `order.timed_out.v1`. Si ya cobró, reembolsa y emite `payment.refunded.v1`. Si todavía no, deja una lápida para no cobrar el `inventory.reserved.v1` que llegue después. Hoy una orden cancelada por timeout puede quedar cobrada | 2.5 | RF-09, RF-11 |
 | 3.8 | Suite de caos (§7.3), tag `chaos`, job de CI | 3 | RNF-01, RNF-04 |
 | 3.9 | `ADR-004` coreografía vs orquestación · `ADR-005` topología de retry | 1 | — |
 
@@ -850,7 +866,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-08 | S3 | `RetryAndDlqIT` (payment-service) + `DeadLetterIT` (common-messaging) |
 | RF-09 | S3 | `CompensationIT` (e2e-tests) + `StockReleaseIT` (inventory-service) |
 | RF-10 | S3 | `DlqAdminIT` (order-service) + `DeadLetterReplayerTest` (common-messaging) |
-| RF-11 | S3 | `SagaTimeoutTest` |
+| RF-11 | S3 | `SagaTimeoutIT` (order-service) + `StockReleaseIT` (inventory-service). Se llamaba `SagaTimeoutTest`; es un test de integración y sigue la convención `*IT` |
 | RF-12 | S2 | `OrderTimelineIT` |
 | RF-13 | S4 | `NotificationIT` (MailHog) |
 | RNF-01 | S1/S3 | `OutboxAtomicityIT` + caos |

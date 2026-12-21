@@ -43,7 +43,22 @@ public final class StockReservation {
         return new StockReservation(UUID.randomUUID(), orderId, copia, ReservationStatus.RESERVED, Instant.now(), null);
     }
 
-    /** Rehidrata desde la persistencia. No valida: la fila ya pasó por {@link #create}. */
+    /**
+     * Una lápida: la reserva de una orden cuya saga venció antes de que inventario reservara nada
+     * (ADR-016). Nace {@code RELEASED} y sin líneas, así que no aparta ni devuelve stock. Su papel
+     * es ocupar el {@code UNIQUE (order_id)}: si después llega el {@code order.created.v1} de esa
+     * orden, encuentra que ya tiene reserva y no aparta stock para una orden cancelada.
+     */
+    public static StockReservation closedBeforeReserving(UUID orderId) {
+        Objects.requireNonNull(orderId, "orderId");
+        Instant ahora = Instant.now();
+        return new StockReservation(UUID.randomUUID(), orderId, List.of(), ReservationStatus.RELEASED, ahora, ahora);
+    }
+
+    /**
+     * Rehidrata desde la persistencia. No valida: la fila ya pasó por {@link #create} o por {@link
+     * #closedBeforeReserving}.
+     */
     public static StockReservation rehydrate(
             UUID id,
             UUID orderId,

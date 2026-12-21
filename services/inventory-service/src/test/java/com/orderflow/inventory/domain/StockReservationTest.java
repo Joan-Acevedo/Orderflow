@@ -38,4 +38,19 @@ class StockReservationTest {
 
         assertThatIllegalStateException().isThrownBy(liberada::release);
     }
+
+    @Test
+    void closedBeforeReserving_naceLiberadaYSinLineas() {
+        UUID orderId = UUID.randomUUID();
+
+        StockReservation lapida = StockReservation.closedBeforeReserving(orderId);
+
+        // liberada: la compensación la ve ya hecha y no la repite (ADR-015)
+        assertThat(lapida.isReleased()).isTrue();
+        assertThat(lapida.releasedAt()).isNotNull().isEqualTo(lapida.createdAt());
+        assertThat(lapida.orderId()).isEqualTo(orderId);
+        // sin líneas: no apartó nada, así que no hay nada que devolver
+        assertThat(lapida.lines()).isEmpty();
+        assertThatIllegalStateException().isThrownBy(lapida::release);
+    }
 }

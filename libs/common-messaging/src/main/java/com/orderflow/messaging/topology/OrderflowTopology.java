@@ -97,7 +97,14 @@ public final class OrderflowTopology {
 
         // Los bindings son la causa #1 de "el mensaje no llega": una routing key sin binding
         // se descarta en silencio. Por eso viven aquí, versionados y con test.
-        all.addAll(workQueue(QUEUE_INVENTORY_ORDER_CREATED, retryTiers, "order.created.v1", "payment.failed.v1"));
+        // reserva con order.created y devuelve el stock con payment.failed (3.6) o con el
+        // timeout de la saga (3.7, ADR-016)
+        all.addAll(workQueue(
+                QUEUE_INVENTORY_ORDER_CREATED,
+                retryTiers,
+                "order.created.v1",
+                "payment.failed.v1",
+                "order.timed_out.v1"));
         all.addAll(workQueue(QUEUE_PAYMENT_INVENTORY_RESERVED, retryTiers, "inventory.reserved.v1"));
         // order-service consume de vuelta todo para agregar el estado de la saga
         all.addAll(workQueue(QUEUE_ORDER_SAGA, retryTiers, "inventory.#", "payment.#"));

@@ -102,6 +102,32 @@ public class Order {
         this.statusChangedAt = Instant.now();
     }
 
+    /**
+     * Si la saga lleva parada desde antes de {@code cutoff} en una espera que vigila el timeout
+     * (RF-11). Lo que cuenta es la última transición, no la creación: una orden que avanza no
+     * vence aunque la saga entera tarde.
+     */
+    public boolean isStalledSince(Instant cutoff) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        return status.isWatchedBySagaTimeout() && statusChangedAt.isBefore(cutoff);
+    }
+
+    /**
+     * Vence la saga: {@code PENDING → CANCELLED} o {@code INVENTORY_RESERVED → COMPENSATING}
+     * (ADR-016). Exige que la orden siga parada desde antes de {@code cutoff}. Quien la vence la
+     * comprueba con el cerrojo ya tomado, porque un evento de la saga puede haberla movido entre
+     * el barrido y el cerrojo.
+     *
+     * @throws IllegalStateException si la orden no está parada desde antes de {@code cutoff}
+     */
+    public void timeOut(Instant cutoff) {
+        if (!isStalledSince(cutoff)) {
+            throw new IllegalStateException("La orden %s no está parada desde antes de %s: está en %s desde %s"
+                    .formatted(id, cutoff, status, statusChangedAt));
+        }
+        transitionTo(status.onSagaTimeout());
+    }
+
     /** La correlación es el id del primer evento de la saga y se fija una sola vez. */
     public void assignCorrelation(String correlationId) {
         Objects.requireNonNull(correlationId, "correlationId");

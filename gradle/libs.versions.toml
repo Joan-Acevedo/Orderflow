@@ -20,6 +20,11 @@ jsonSchemaValidator = "1.5.6"
 # declara micrometer-core 1.16.0 y Gradle la impondría sobre el 1.15.12 que fija el BOM.
 resilience4j = "2.3.0"
 
+# Cerrojo del job de timeout de saga en order-service (ADR-016). NO subir a 7.x en la línea 3.5 de
+# Boot: su POM declara Spring 7.1 y Gradle lo impondría sobre el 6.2.19 que fija el BOM. La 6.12.0
+# declara Spring 6.2.10 y el BOM gana.
+shedlock = "6.12.0"
+
 [libraries]
 # BOM de Spring Boot: gestiona las versiones de todo el ecosistema.
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
@@ -28,9 +33,11 @@ json-schema-validator = { module = "com.networknt:json-schema-validator", versio
 
 resilience4j-spring-boot3 = { module = "io.github.resilience4j:resilience4j-spring-boot3", version.ref = "resilience4j" }
 
+shedlock-spring = { module = "net.javacrumbs.shedlock:shedlock-spring", version.ref = "shedlock" }
+shedlock-provider-jdbc-template = { module = "net.javacrumbs.shedlock:shedlock-provider-jdbc-template", version.ref = "shedlock" }
+
 # Las librerías concretas se añaden aquí a medida que los sprints las necesiten:
 #   Sprint 2 → awaitility (ya viene en el BOM), archunit
-#   Sprint 3 → shedlock
 #   Sprint 4 → micrometer-tracing-bridge-otel, opentelemetry-exporter-otlp (vienen en el BOM)
 
 [plugins]

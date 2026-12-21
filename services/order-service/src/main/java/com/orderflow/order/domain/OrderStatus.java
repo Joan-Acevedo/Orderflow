@@ -25,8 +25,41 @@ public enum OrderStatus {
             CONFIRMED, Set.of(),
             CANCELLED, Set.of());
 
+    /**
+     * Las dos esperas que vigila el timeout de saga (RF-11, ADR-016) y a dónde lleva vencer cada
+     * una. {@code PENDING} no ha apartado nada y se cancela directamente. {@code
+     * INVENTORY_RESERVED} tiene stock apartado y pasa por {@code COMPENSATING} hasta que vuelve,
+     * como un pago fallido. {@code COMPENSATING} no está: ahí se espera a inventario, y el outbox
+     * garantiza que la petición de liberar le llega.
+     */
+    private static final Map<OrderStatus, OrderStatus> ON_SAGA_TIMEOUT =
+            Map.of(PENDING, CANCELLED, INVENTORY_RESERVED, COMPENSATING);
+
     public boolean canTransitionTo(OrderStatus target) {
         return ALLOWED.get(this).contains(target);
+    }
+
+    /** Si el timeout de saga vigila este estado. */
+    public boolean isWatchedBySagaTimeout() {
+        return ON_SAGA_TIMEOUT.containsKey(this);
+    }
+
+    /**
+     * El estado al que pasa la orden si la saga vence aquí.
+     *
+     * @throws IllegalStateException si el timeout no vigila este estado
+     */
+    public OrderStatus onSagaTimeout() {
+        OrderStatus destino = ON_SAGA_TIMEOUT.get(this);
+        if (destino == null) {
+            throw new IllegalStateException("El timeout de saga no vigila " + this);
+        }
+        return destino;
+    }
+
+    /** Los estados que vigila el timeout de saga: los que busca el barrido. */
+    public static Set<OrderStatus> watchedBySagaTimeout() {
+        return ON_SAGA_TIMEOUT.keySet();
     }
 
     public boolean isTerminal() {
