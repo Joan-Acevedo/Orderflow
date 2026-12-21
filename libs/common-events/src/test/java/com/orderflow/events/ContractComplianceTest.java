@@ -52,6 +52,7 @@ class ContractComplianceTest {
                         "EUR"),
                 new OrderConfirmedV1(ORDER_ID, Instant.parse("2026-08-21T14:08:00Z")),
                 new OrderCancelledV1(ORDER_ID, "SAGA_TIMEOUT", Instant.parse("2026-08-21T14:10:00Z")),
+                new OrderTimedOutV1(ORDER_ID, Instant.parse("2026-08-21T14:10:00Z")),
                 new InventoryReservedV1(
                         ORDER_ID,
                         UUID.randomUUID(),

@@ -11,6 +11,7 @@ public sealed interface EventData
         permits OrderCreatedV1,
                 OrderConfirmedV1,
                 OrderCancelledV1,
+                OrderTimedOutV1,
                 InventoryReservedV1,
                 InventoryReservationFailedV1,
                 InventoryReleasedV1,

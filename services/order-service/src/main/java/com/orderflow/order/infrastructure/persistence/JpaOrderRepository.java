@@ -1,13 +1,18 @@
 package com.orderflow.order.infrastructure.persistence;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Repository;
 
 import com.orderflow.order.application.OrderRepository;
 import com.orderflow.order.domain.Order;
 import com.orderflow.order.domain.OrderLine;
+import com.orderflow.order.domain.OrderStatus;
 
 /** Adaptador del puerto de persistencia: traduce dominio ↔ entidades JPA. */
 @Repository
@@ -32,6 +37,11 @@ public class JpaOrderRepository implements OrderRepository {
     @Override
     public Optional<Order> lockById(UUID id) {
         return jpa.lockById(id).map(JpaOrderRepository::toDomain);
+    }
+
+    @Override
+    public List<UUID> findStalled(Set<OrderStatus> statuses, Instant cutoff, int limit) {
+        return jpa.findStalledIds(statuses, cutoff, Limit.of(limit));
     }
 
     /**

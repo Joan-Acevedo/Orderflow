@@ -7,3 +7,10 @@
 orderflow:
   retry:
     tiers: [100ms, 200ms, 300ms, 400ms]
+  # El timeout de saga de order-service (ADR-016) se apaga. Es un job de reloj que vence órdenes de
+  # cualquier clase de test: con los contextos cacheados vivos, una orden que otra clase dejó en
+  # PENDING vencería en mitad de un test que cuenta las filas del outbox. Lo enciende SagaTimeoutIT,
+  # que cierra su contexto al terminar.
+  saga:
+    timeout:
+      enabled: false

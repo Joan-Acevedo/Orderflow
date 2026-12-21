@@ -1,9 +1,13 @@
 package com.orderflow.order.application;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import com.orderflow.order.domain.Order;
+import com.orderflow.order.domain.OrderStatus;
 
 /** Puerto de persistencia del agregado. Lo implementa la infraestructura JPA. */
 public interface OrderRepository {
@@ -18,6 +22,14 @@ public interface OrderRepository {
      * sin cerrojo, los dos partirían del mismo estado y una de las dos transiciones se perdería.
      */
     Optional<Order> lockById(UUID id);
+
+    /**
+     * Ids de las órdenes en alguno de {@code statuses} cuya última transición es anterior a {@code
+     * cutoff}, las más antiguas primero y como mucho {@code limit}. No bloquea nada: es la lista
+     * de candidatas del timeout de saga, y quien la usa vuelve a comprobar cada orden con {@link
+     * #lockById} antes de tocarla.
+     */
+    List<UUID> findStalled(Set<OrderStatus> statuses, Instant cutoff, int limit);
 
     /**
      * Persiste solo el cambio de estado. Existe aparte de {@link #save} porque save reconstruye

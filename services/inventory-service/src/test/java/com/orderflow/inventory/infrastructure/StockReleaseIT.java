@@ -4,7 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +17,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+
+import javax.sql.DataSource;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,8 +40,10 @@ import com.orderflow.events.EventJson;
 import com.orderflow.events.InventoryReleasedV1;
 import com.orderflow.events.InventoryReservedV1;
 import com.orderflow.events.OrderCreatedV1;
+import com.orderflow.events.OrderTimedOutV1;
 import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.events.Ulid;
+import com.orderflow.inventory.domain.ReservationLine;
 import com.orderflow.inventory.domain.StockMismatchException;
 import com.orderflow.messaging.dlq.DeadLetterPublisher;
 import com.orderflow.messaging.topology.OrderflowTopology;
@@ -44,9 +52,11 @@ import com.orderflow.testing.AmqpProbe;
 import com.orderflow.testing.OutboxProbe;
 
 /**
- * RF-09, la mitad de la compensación que vive en inventario: llega {@code payment.failed.v1} por
- * la cola real y el stock apartado vuelve al disponible, la reserva queda {@code RELEASED} y
- * {@code inventory.released.v1} queda en el outbox, todo en una transacción.
+ * RF-09 y RF-11, la mitad de la compensación que vive en inventario: llega {@code payment.failed.v1}
+ * o {@code order.timed_out.v1} por la cola real y el stock apartado vuelve al disponible, la reserva
+ * queda {@code RELEASED} y {@code inventory.released.v1} queda en el outbox, todo en una
+ * transacción. Si el vencimiento llega antes que la orden, queda una lápida que impide reservar
+ * después (ADR-016).
  *
  * <p>Lo que se prueba sobre todo es la idempotencia por orden (ADR-015), que es la capa que
  * {@code DuplicateDeliveryIT} no cubre: una segunda liberación con <b>otro</b> message_id pasa el
@@ -73,10 +83,12 @@ class StockReleaseIT extends AbstractIntegrationTest {
     private final RabbitAdmin admin;
     private final OutboxProbe outbox;
     private final AmqpProbe amqp;
+    private final DataSource dataSource;
 
-    StockReleaseIT(RabbitTemplate rabbit, JdbcTemplate jdbc) {
+    StockReleaseIT(RabbitTemplate rabbit, JdbcTemplate jdbc, DataSource dataSource) {
         this.rabbit = rabbit;
         this.jdbc = jdbc;
+        this.dataSource = dataSource;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
         this.outbox = new OutboxProbe(jdbc);
         this.amqp = new AmqpProbe(rabbit);
@@ -232,7 +244,154 @@ class StockReleaseIT extends AbstractIntegrationTest {
         assertThat(marcado(pago.id())).isFalse();
     }
 
+    // ---------- timeout de saga (3.7, ADR-016) ----------
+
+    @Test
+    void orderTimedOut_conReservaActiva_devuelveElStockConElMotivoDelTimeout() {
+        String sku = unSkuNuevo(10);
+        UUID orderId = UUID.randomUUID();
+        EventEnvelope<OrderCreatedV1> orden = reservar(orderId, sku, 3);
+        EventEnvelope<OrderTimedOutV1> vencimiento = vencimientoDe(orderId, orden.correlationId());
+
+        publicar(vencimiento);
+
+        JsonNode evento = esperarEventoEnOutbox(orderId, InventoryReleasedV1.TYPE);
+        assertThat(stock(sku))
+                .as("el timeout devuelve el stock igual que un pago fallido")
+                .containsEntry("available", 10)
+                .containsEntry("reserved", 0);
+        assertThat(estadoDeLaReserva(orderId)).isEqualTo("RELEASED");
+        // order-service copia este motivo a order.cancelled.v1: la orden dice que venció
+        assertThat(evento.get("data").get("reason").asText()).isEqualTo(OrderTimedOutV1.REASON);
+        assertThat(evento.get("correlationid").asText()).isEqualTo(orden.correlationId());
+        assertThat(evento.get("causationid").asText()).isEqualTo(vencimiento.id());
+        assertThat(marcado(vencimiento.id())).isTrue();
+        assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void orderTimedOut_sinReserva_dejaUnaLapidaYElOrderCreatedTardioNoApartaStock() {
+        String sku = unSkuNuevo(10);
+        UUID orderId = UUID.randomUUID();
+        EventEnvelope<OrderTimedOutV1> vencimiento = vencimientoDe(orderId, Ulid.generate());
+
+        // el vencimiento adelanta a la orden: order.created.v1 estaba en un escalón de retry. No es
+        // una anomalía y no va a la DLQ, a diferencia del pago
+        publicar(vencimiento);
+        Awaitility.await("el order.timed_out.v1 queda procesado")
+                .atMost(ESPERA)
+                .pollInterval(Duration.ofMillis(250))
+                .until(() -> marcado(vencimiento.id()));
+
+        Map<String, Object> lapida = jdbc.queryForMap(
+                "SELECT status, lines::text AS lines, released_at FROM stock_reservation WHERE order_id = ?", orderId);
+        assertThat(lapida).containsEntry("status", "RELEASED").containsEntry("lines", "[]");
+        assertThat(lapida.get("released_at")).isNotNull();
+        // no se devolvió nada, así que no hay nada que anunciar
+        assertThat(eventosDe(orderId, InventoryReleasedV1.TYPE)).isEmpty();
+
+        // Ahora llega la orden. Sin la lápida apartaría 3 unidades para una orden ya cancelada, y
+        // nadie las devolvería nunca: el vencimiento ya pasó
+        EventEnvelope<OrderCreatedV1> tardia = ordenCreada(orderId, sku, 3);
+        publicar(tardia);
+        Awaitility.await("el order.created.v1 tardío queda procesado")
+                .atMost(ESPERA)
+                .pollInterval(Duration.ofMillis(250))
+                .until(() -> marcado(tardia.id()));
+
+        assertThat(stock(sku))
+                .as("la orden vencida no aparta stock")
+                .containsEntry("available", 10)
+                .containsEntry("reserved", 0);
+        assertThat(eventosDe(orderId, InventoryReservedV1.TYPE)).isEmpty();
+        assertThat(jdbc.queryForObject(
+                        "SELECT count(*) FROM stock_reservation WHERE order_id = ?", Integer.class, orderId))
+                .isOne();
+        assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void orderTimedOut_sobreUnaReservaYaLiberadaPorElPago_esUnNoOpYGanaElPrimerMotivo() {
+        // la carrera que ADR-015 anticipó: el pago falla y la saga vence casi a la vez
+        String sku = unSkuNuevo(10);
+        UUID orderId = UUID.randomUUID();
+        EventEnvelope<OrderCreatedV1> orden = reservar(orderId, sku, 3);
+        publicar(pagoFallido(orden, PaymentFailedV1.Reason.CARD_DECLINED));
+        esperarEventoEnOutbox(orderId, InventoryReleasedV1.TYPE);
+        EventEnvelope<OrderTimedOutV1> vencimiento = vencimientoDe(orderId, orden.correlationId());
+
+        publicar(vencimiento);
+
+        Awaitility.await("el order.timed_out.v1 queda procesado")
+                .atMost(ESPERA)
+                .pollInterval(Duration.ofMillis(250))
+                .until(() -> marcado(vencimiento.id()));
+        assertThat(stock(sku))
+                .as("el stock no se devuelve dos veces")
+                .containsEntry("available", 10)
+                .containsEntry("reserved", 0);
+        assertThat(eventosDe(orderId, InventoryReleasedV1.TYPE)).singleElement().satisfies(evento -> assertThat(
+                        evento.get("data").get("reason").asText())
+                .isEqualTo("CARD_DECLINED"));
+        assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void orderTimedOut_mientrasOtraTransaccionCreaLaReserva_reintentaYLaLibera() throws Exception {
+        // La carrera de ADR-016: el vencimiento y la reserva de la misma orden a la vez. Se fuerza en
+        // un orden fijo, sin esperas a ciegas: la reserva queda a medio comitear en una transacción
+        // del test, y el vencimiento no la ve, así que intenta la lápida
+        String sku = unSkuNuevo(10);
+        UUID orderId = UUID.randomUUID();
+        EventEnvelope<OrderTimedOutV1> vencimiento = vencimientoDe(orderId, Ulid.generate());
+        try (Connection reserva = dataSource.getConnection()) {
+            reserva.setAutoCommit(false);
+            apartarSinComitear(reserva, orderId, sku, 3);
+
+            publicar(vencimiento);
+            // el INSERT de la lápida choca con la fila sin comitear en el UNIQUE (order_id) y espera
+            Awaitility.await("la lápida espera a la reserva en el UNIQUE (order_id)")
+                    .atMost(ESPERA)
+                    .pollInterval(Duration.ofMillis(50))
+                    .until(this::unInsertDeReservaEsperaUnCerrojo);
+
+            reserva.commit();
+        }
+
+        // La lápida falla al comitear la reserva. El fallo es transitorio, el reintento encuentra la
+        // reserva y la libera. Si la violación del UNIQUE se tratara como permanente, el vencimiento
+        // acabaría en la DLQ y el stock quedaría apartado para una orden cancelada
+        JsonNode evento = esperarEventoEnOutbox(orderId, InventoryReleasedV1.TYPE);
+        assertThat(evento.get("data").get("reason").asText()).isEqualTo(OrderTimedOutV1.REASON);
+        assertThat(stock(sku)).containsEntry("available", 10).containsEntry("reserved", 0);
+        assertThat(estadoDeLaReserva(orderId)).isEqualTo("RELEASED");
+        assertThat(marcado(vencimiento.id())).isTrue();
+        assertThat(enLaDlq()).isZero();
+    }
+
     // ---------- fixtures ----------
+
+    /**
+     * Lo que escribiría la reserva de {@code order.created.v1}, sin comitear: aparta el stock y crea
+     * la fila de la orden con el mismo formato de líneas que el repositorio.
+     */
+    private static void apartarSinComitear(Connection conexion, UUID orderId, String sku, int qty) throws SQLException {
+        try (PreparedStatement stock = conexion.prepareStatement(
+                "UPDATE stock_item SET available = available - ?, reserved = reserved + ? WHERE sku = ?")) {
+            stock.setInt(1, qty);
+            stock.setInt(2, qty);
+            stock.setString(3, sku);
+            stock.executeUpdate();
+        }
+        try (PreparedStatement fila =
+                conexion.prepareStatement("INSERT INTO stock_reservation (id, order_id, status, lines, created_at) "
+                        + "VALUES (?, ?, 'RESERVED', ?::jsonb, now())")) {
+            fila.setObject(1, UUID.randomUUID());
+            fila.setObject(2, orderId);
+            fila.setString(3, EventJson.toJson(List.of(new ReservationLine(sku, qty))));
+            fila.executeUpdate();
+        }
+    }
 
     private String unSkuNuevo(int disponible) {
         String sku = "SKU-REL-" + UUID.randomUUID().toString().substring(0, 8);
@@ -242,17 +401,32 @@ class StockReleaseIT extends AbstractIntegrationTest {
 
     /** Reserva por el camino real y espera a que comitee. */
     private EventEnvelope<OrderCreatedV1> reservar(UUID orderId, String sku, int qty) {
+        EventEnvelope<OrderCreatedV1> orden = ordenCreada(orderId, sku, qty);
+        publicar(orden);
+        esperarEventoEnOutbox(orderId, InventoryReservedV1.TYPE);
+        return orden;
+    }
+
+    private static EventEnvelope<OrderCreatedV1> ordenCreada(UUID orderId, String sku, int qty) {
         OrderCreatedV1 data = new OrderCreatedV1(
                 orderId,
                 UUID.randomUUID(),
                 List.of(new OrderCreatedV1.Line(sku, qty, new BigDecimal("10.00"))),
                 new BigDecimal("10.00").multiply(BigDecimal.valueOf(qty)),
                 "EUR");
-        EventEnvelope<OrderCreatedV1> orden =
-                EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaorden-01");
-        publicar(orden);
-        esperarEventoEnOutbox(orderId, InventoryReservedV1.TYPE);
-        return orden;
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaorden-01");
+    }
+
+    /** El order.timed_out.v1 que emitiría order-service al vencer la saga. */
+    private static EventEnvelope<OrderTimedOutV1> vencimientoDe(UUID orderId, String correlationId) {
+        return EventEnvelope.of(
+                "/orderflow/test",
+                "order/" + orderId,
+                new OrderTimedOutV1(orderId, Instant.now()),
+                correlationId,
+                // el vencimiento no lo causa ningún evento: lo dispara el reloj
+                null,
+                null);
     }
 
     /** El payment.failed.v1 que emitiría payment-service, en la misma saga que la orden. */
@@ -307,6 +481,19 @@ class StockReleaseIT extends AbstractIntegrationTest {
 
     private Map<String, Object> stock(String sku) {
         return jdbc.queryForMap("SELECT available, reserved FROM stock_item WHERE sku = ?", sku);
+    }
+
+    /** Si algún INSERT en {@code stock_reservation} está esperando un cerrojo de otra transacción. */
+    private boolean unInsertDeReservaEsperaUnCerrojo() {
+        Integer n = jdbc.queryForObject(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                        + "AND wait_event_type = 'Lock' AND query ILIKE '%insert into stock_reservation%'",
+                Integer.class);
+        return n != null && n > 0;
+    }
+
+    private String estadoDeLaReserva(UUID orderId) {
+        return jdbc.queryForObject("SELECT status FROM stock_reservation WHERE order_id = ?", String.class, orderId);
     }
 
     private List<JsonNode> eventosDe(UUID orderId, String type) {

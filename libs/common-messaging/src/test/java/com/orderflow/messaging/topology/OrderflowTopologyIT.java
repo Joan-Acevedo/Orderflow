@@ -74,6 +74,7 @@ class OrderflowTopologyIT extends AbstractIntegrationTest {
     @CsvSource({
         "order.created.v1,               q.inventory.order-created",
         "payment.failed.v1,              q.inventory.order-created",
+        "order.timed_out.v1,             q.inventory.order-created",
         "inventory.reserved.v1,          q.payment.inventory-reserved",
         "inventory.reserved.v1,          q.order.saga",
         "inventory.reservation_failed.v1,q.order.saga",
@@ -83,6 +84,7 @@ class OrderflowTopologyIT extends AbstractIntegrationTest {
         "order.created.v1,               q.notification.order",
         "order.confirmed.v1,             q.notification.order",
         "order.cancelled.v1,             q.notification.order",
+        "order.timed_out.v1,             q.notification.order",
     })
     void publicar_conUnaRoutingKeyDelCatalogo_llegaALaColaQueLaEspera(String routingKey, String colaEsperada) {
         rabbit.convertAndSend(OrderflowTopology.EXCHANGE_EVENTS, routingKey, "payload");
@@ -101,8 +103,13 @@ class OrderflowTopologyIT extends AbstractIntegrationTest {
         // payment arranca solo con la reserva confirmada
         "order.created.v1,      q.payment.inventory-reserved, inventory.reserved.v1",
         "payment.succeeded.v1,  q.payment.inventory-reserved, inventory.reserved.v1",
+        // el timeout lo atiende inventario; payment no tiene nada que deshacer hasta que haya
+        // reembolso (ADR-016)
+        "order.timed_out.v1,    q.payment.inventory-reserved, inventory.reserved.v1",
         // la saga agrega inventory.* y payment.*, no sus propios eventos de orden
         "order.created.v1,      q.order.saga,                 payment.succeeded.v1",
+        // el timeout ya movió la orden al emitirse: si volviera por la saga, lo aplicaría dos veces
+        "order.timed_out.v1,    q.order.saga,                 payment.succeeded.v1",
     })
     void publicar_conUnaRoutingKeyAjena_noLlegaAEsaCola(String ajena, String cola, String centinela) {
         // Nada de "espera 500 ms y comprueba que no llegó": eso pasa igual si el broker va

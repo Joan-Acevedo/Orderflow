@@ -59,8 +59,10 @@ public class ReserveStockService {
         // duplicado —purgado por retención, o el mismo pedido llegado con otro id de evento—,
         // el UNIQUE (order_id) lo haría fallar. Comprobarlo aquí lo convierte en un no-op
         // silencioso en vez de en una violación de constraint que acabaría en la DLQ.
+        // También frena la reserva de una orden que venció antes de llegar aquí: el timeout dejó
+        // una lápida, una reserva liberada sin líneas (ADR-016).
         if (reservations.existsForOrder(orderId)) {
-            log.info("La orden {} ya tenía reserva; no se reserva dos veces", orderId);
+            log.info("La orden {} ya tenía reserva, activa, liberada o cerrada por timeout; no se reserva", orderId);
             return;
         }
 

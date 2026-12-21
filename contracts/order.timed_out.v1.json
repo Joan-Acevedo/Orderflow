@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orderflow://contracts/order.timed_out.v1.json",
+  "title": "order.timed_out.v1",
+  "description": "La saga de la orden venció: llevaba más del umbral parada en PENDING o INVENTORY_RESERVED. Inventario devuelve lo que apartó, o no aparta nada si la reserva aún no llegó (ADR-016). Emisor: order-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "timedOutAt"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "timedOutAt": { "type": "string", "format": "date-time" }
+  }
+}

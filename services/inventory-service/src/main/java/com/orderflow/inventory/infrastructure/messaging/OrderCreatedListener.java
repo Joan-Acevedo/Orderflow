@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import com.orderflow.events.EventEnvelope;
 import com.orderflow.events.EventJson;
 import com.orderflow.events.OrderCreatedV1;
+import com.orderflow.events.OrderTimedOutV1;
 import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.inventory.application.ReleaseStockService;
 import com.orderflow.inventory.application.ReserveStockService;
@@ -20,8 +21,9 @@ import com.orderflow.messaging.topology.OrderflowTopology;
 import com.rabbitmq.client.Channel;
 
 /**
- * Consume {@code q.inventory.order-created}, que trae dos tipos de evento: {@code order.created.v1}
- * reserva el stock (RF-04) y {@code payment.failed.v1} lo libera (compensación, RF-09). El ack es
+ * Consume {@code q.inventory.order-created}, que trae tres tipos de evento: {@code order.created.v1}
+ * reserva el stock (RF-04), y {@code payment.failed.v1} y {@code order.timed_out.v1} lo liberan
+ * (compensación, RF-09 y RF-11). El ack es
  * manual siempre (invariante 3): el mensaje se confirma cuando la transacción ya comiteó, nunca
  * antes.
  *
@@ -78,6 +80,12 @@ public class OrderCreatedListener {
                 // La compensación (RF-09): el cobro falló y el stock apartado vuelve al disponible.
                 EventEnvelope<PaymentFailedV1> envelope = EventJson.readEnvelope(cuerpo, PaymentFailedV1.class);
                 idempotent.handle(CONSUMER, messageId, () -> releaseStock.release(envelope));
+            }
+            case OrderTimedOutV1.TYPE -> {
+                // El timeout de la saga (RF-11): se devuelve lo apartado, o se cierra la orden para
+                // que una reserva tardía no aparte nada (ADR-016).
+                EventEnvelope<OrderTimedOutV1> envelope = EventJson.readEnvelope(cuerpo, OrderTimedOutV1.class);
+                idempotent.handle(CONSUMER, messageId, () -> releaseStock.releaseOnTimeout(envelope));
             }
             // Esta cola enumera sus tipos, sin comodines: cualquier otro es un binding mal puesto, y
             // descartarlo con ack borraría la única prueba. Sin tipo tampoco se sabe qué hacer: el
