@@ -226,7 +226,7 @@ Dead letters (sin consumidor: se acumulan y se ven en métricas)
 | `order.created.v1` | order | `orderId`, `customerId`, `lines[{sku, qty, unitPrice}]`, `totalAmount`, `currency` |
 | `inventory.reserved.v1` | inventory | `orderId`, `reservationId`, `lines[{sku, qty}]` |
 | `inventory.reservation_failed.v1` | inventory | `orderId`, `reason` (`OUT_OF_STOCK` / `UNKNOWN_SKU`), `missing[{sku, requested, available}]` |
-| `inventory.released.v1` | inventory | `orderId`, `reservationId`, `reason` |
+| `inventory.released.v1` | inventory | `orderId`, `reservationId`, `reason` (el del `payment.failed.v1` que la provocó, ADR-015) |
 | `payment.succeeded.v1` | payment | `orderId`, `paymentId`, `amount`, `authorizationCode` |
 | `payment.failed.v1` | payment | `orderId`, `reason` (`CARD_DECLINED` / `INSUFFICIENT_FUNDS` / `GATEWAY_TIMEOUT`), `retriable` |
 | `order.confirmed.v1` | order | `orderId`, `confirmedAt` |
@@ -518,6 +518,7 @@ Más `POST /api/v1/admin/simulator` para cambiar el modo en caliente durante el 
 - El estado agregado vive en `order-service`, que consume de vuelta todos los eventos (`q.order.saga`).
 - **Timeout de saga (RF-11):** job cada 30 s → órdenes en estado no terminal con `status_changed_at < now() - 2 min` → emitir compensación (`PENDING` → `CANCELLED(SAGA_TIMEOUT)`; `INVENTORY_RESERVED` → `COMPENSATING` + evento que dispara la liberación de stock). Con réplicas, envolver con **ShedLock** (pieza que se reutiliza en Reservo).
 - La compensación es **idempotente y conmutativa**: liberar una reserva ya liberada es un no-op que hace ack.
+- **Cómo quedó en la 3.6 (ADR-015).** `inventory-service` consume `payment.failed.v1` por `q.inventory.order-created`. Carga la reserva con `FOR UPDATE` y, si sigue `RESERVED`, bloquea el stock en orden de SKU, pasa `reserved → available`, deja la reserva `RELEASED` con `released_at` y escribe `inventory.released.v1` en el outbox, todo en la misma transacción. El estado de la reserva es la segunda capa de idempotencia: una liberación con otro `message_id` sobre una reserva ya liberada hace ack **sin reemitir** el evento. El `reason` de la liberación es el del pago (`CARD_DECLINED`…), y `order-service` lo copia a `order.cancelled.v1`. Un `payment.failed.v1` sin reserva es causalmente imposible y va a la DLQ al primer intento. Lo mismo un almacén descuadrado (`StockMismatchException`): con las filas bloqueadas, reintentar no lo arregla. **Límite:** es idempotente pero no conmutativa en sentido fuerte. Una liberación que llegara antes que la reserva iría a la DLQ, y la reserva posterior apartaría stock para una orden cancelada. Hoy no puede pasar; el timeout de la 3.7 desde `PENDING` crea ese caso y tendrá que resolverlo.
 
 ---
 
@@ -561,7 +562,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..014.md
+    ├── adr/ADR-000..015.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -605,7 +606,7 @@ Estos cinco no se recortan nunca. Cada uno se enlaza desde el README:
 1. **`OutboxAtomicityIT`** — el broker está parado al crear la orden → la orden existe y el `outbox_event` sigue pendiente; al levantar el broker se publica solo. *Prueba RNF-01.*
 2. **`DuplicateDeliveryIT`** — publica el mismo `message_id` 50 veces en paralelo → exactamente 1 `stock_reservation` y 49 duplicados contados. *Prueba RNF-02 / RF-06.*
 3. **`RetryAndDlqIT`** — gateway en fallo permanente → el mensaje recorre los 4 escalones (perfil de test con TTLs reducidos) y aterriza en la DLQ con los headers correctos (ADR-012).
-4. **`CompensationTest`** — `CARD_DECLINED` → el stock vuelve a su valor inicial y la orden queda `CANCELLED` en < 30 s (Awaitility). *Prueba RNF-03.*
+4. **`CompensationIT`** (`e2e-tests`) — `CARD_DECLINED` → el stock vuelve a su valor inicial y la orden queda `CANCELLED` en < 30 s (Awaitility). *Prueba RNF-03.* Se llamaba `CompensationTest` en el plan; es un test de integración y sigue la convención `*IT`.
 5. **`ContractComplianceTest`** — todo evento emitido valida contra su JSON Schema en `/contracts`. *Prueba RNF-09.*
 
 ### 7.3 Pruebas de caos (el diferenciador)
@@ -847,7 +848,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-06 | S1/S2 | `IdempotencyKeyIT` + `DuplicateDeliveryIT` |
 | RF-07 | S3 | `RetryTierIT` |
 | RF-08 | S3 | `RetryAndDlqIT` (payment-service) + `DeadLetterIT` (common-messaging) |
-| RF-09 | S3 | `CompensationTest` |
+| RF-09 | S3 | `CompensationIT` (e2e-tests) + `StockReleaseIT` (inventory-service) |
 | RF-10 | S3 | `DlqAdminIT` (order-service) + `DeadLetterReplayerTest` (common-messaging) |
 | RF-11 | S3 | `SagaTimeoutTest` |
 | RF-12 | S2 | `OrderTimelineIT` |
