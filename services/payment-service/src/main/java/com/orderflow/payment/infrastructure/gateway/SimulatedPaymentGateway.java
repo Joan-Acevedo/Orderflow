@@ -5,7 +5,6 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import com.orderflow.payment.application.ChargeRequest;
 import com.orderflow.payment.application.PaymentGateway;
@@ -19,10 +18,11 @@ import com.orderflow.payment.infrastructure.gateway.PaymentSimulatorProperties.O
  *
  * <p>La latencia no es decorado: sin ella el cobro es instantáneo, la transacción dura
  * microsegundos y el sistema nunca enseña cómo se comporta con un proveedor lento —que es
- * exactamente la condición que hace falta para que el circuit breaker de la tarea 3.5 signifique
- * algo.
+ * exactamente la condición que hace falta para que el circuit breaker signifique algo.
+ *
+ * <p>No es un bean: lo crea {@link PaymentGatewayConfiguration} dentro del
+ * {@link CircuitBreakingPaymentGateway}, para que nadie lo inyecte sin el circuito.
  */
-@Component
 public class SimulatedPaymentGateway implements PaymentGateway {
 
     private static final Logger log = LoggerFactory.getLogger(SimulatedPaymentGateway.class);

@@ -26,8 +26,9 @@ import com.orderflow.payment.domain.Payment;
  * en INVENTORY_RESERVED hasta el timeout de saga, con el stock apartado sin motivo.
  *
  * <p>Que el gateway no responda no es un desenlace: no dice que el cobro fallara, dice que no se
- * sabe. Se lanza, la transacción se revierte con su marca de deduplicación y el mensaje pasa por
- * los escalones de retry. Si los agota acaba en la DLQ, y la orden sí se queda esperando hasta el
+ * sabe. Tampoco lo es que el circuit breaker no deje llamarlo (ADR-014). En los dos casos se
+ * lanza, la transacción se revierte con su marca de deduplicación y el mensaje pasa por los
+ * escalones de retry. Si los agota acaba en la DLQ, y la orden sí se queda esperando hasta el
  * timeout de saga (tarea 3.7).
  *
  * <p><b>Límite honesto:</b> la llamada al gateway ocurre <i>dentro</i> de la transacción de base
@@ -96,6 +97,9 @@ public class ChargePaymentService {
                                 rechazado.reason().isRetriable()));
                 log.info("Cobro rechazado para la orden {}: {}", orderId, rechazado.reason());
             }
+            // El circuito abierto tampoco es un desenlace: no se intentó cobrar. Mismo trato que el
+            // timeout, al escalón de retry y sin evento (ADR-014).
+            case GatewayOutcome.NotAttempted noIntentado -> throw GatewayUnavailableException.circuitOpen(orderId);
         }
     }
 

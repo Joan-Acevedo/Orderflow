@@ -31,6 +31,28 @@ spring:
         # infinito a máxima velocidad. Sale al DLX declarado en los argumentos de la cola.
         default-requeue-rejected: false
 
+# Circuit breaker del gateway de pago (docs/PLAN.md §5.3, ADR-014). Aquí van los números; qué
+# cuenta como fallo es una regla y está en código: CircuitBreakingPaymentGateway.cuentaComoFallo.
+# Si se renombra la instancia, el arranque falla (PaymentGatewayConfiguration) en vez de crear un
+# circuito con la configuración por defecto.
+resilience4j:
+  circuitbreaker:
+    instances:
+      payment-gateway:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        # El defecto es 100 y solo funciona porque Resilience4j lo recorta al tamaño de la ventana.
+        minimum-number-of-calls: 20
+        failure-rate-threshold: 50
+        # Menos que el segundo escalón de retry (30 s): un mensaje rechazado con el circuito
+        # abierto lo encuentra en HALF_OPEN o CLOSED, como tarde, en su segundo reintento (salvo
+        # que el gateway siga caído y el circuito vuelva a abrirse).
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        # Sin esto el circuito sigue en OPEN hasta la siguiente llamada, y la métrica de estado
+        # diría "abierto" toda una noche sin tráfico.
+        automatic-transition-from-open-to-half-open-enabled: true
+
 orderflow:
   outbox:
     publisher:

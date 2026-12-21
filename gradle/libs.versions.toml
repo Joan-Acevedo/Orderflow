@@ -16,15 +16,21 @@ spotless = "8.10.0"
 # Validación de los contratos de evento contra JSON Schema (no lo cubre el BOM)
 jsonSchemaValidator = "1.5.6"
 
+# Circuit breaker del gateway de pago (ADR-014). NO subir a 2.4.x en la línea 3.5 de Boot: la 2.4.0
+# declara micrometer-core 1.16.0 y Gradle la impondría sobre el 1.15.12 que fija el BOM.
+resilience4j = "2.3.0"
+
 [libraries]
 # BOM de Spring Boot: gestiona las versiones de todo el ecosistema.
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
 
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "jsonSchemaValidator" }
 
+resilience4j-spring-boot3 = { module = "io.github.resilience4j:resilience4j-spring-boot3", version.ref = "resilience4j" }
+
 # Las librerías concretas se añaden aquí a medida que los sprints las necesiten:
 #   Sprint 2 → awaitility (ya viene en el BOM), archunit
-#   Sprint 3 → resilience4j, shedlock
+#   Sprint 3 → shedlock
 #   Sprint 4 → micrometer-tracing-bridge-otel, opentelemetry-exporter-otlp (vienen en el BOM)
 
 [plugins]

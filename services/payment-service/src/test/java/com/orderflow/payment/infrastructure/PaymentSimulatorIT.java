@@ -31,9 +31,13 @@ import com.orderflow.events.PaymentFailedV1;
 import com.orderflow.events.PaymentSucceededV1;
 import com.orderflow.events.Ulid;
 import com.orderflow.messaging.topology.OrderflowTopology;
+import com.orderflow.payment.infrastructure.gateway.CircuitBreakingPaymentGateway;
 import com.orderflow.testing.AbstractIntegrationTest;
 import com.orderflow.testing.AmqpProbe;
 import com.orderflow.testing.OutboxProbe;
+
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 
 /**
  * RF-05: llega {@code inventory.reserved.v1} por la cola real y el importe decide el desenlace
@@ -62,13 +66,16 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
     private final RabbitAdmin admin;
     private final OutboxProbe outbox;
     private final AmqpProbe amqp;
+    private final CircuitBreaker circuito;
 
-    PaymentSimulatorIT(RabbitTemplate rabbit, JdbcTemplate jdbc) {
+    PaymentSimulatorIT(RabbitTemplate rabbit, JdbcTemplate jdbc, CircuitBreakerRegistry circuitos) {
         this.rabbit = rabbit;
         this.jdbc = jdbc;
         this.admin = new RabbitAdmin(rabbit.getConnectionFactory());
         this.outbox = new OutboxProbe(jdbc);
         this.amqp = new AmqpProbe(rabbit);
+        this.circuito =
+                circuitos.find(CircuitBreakingPaymentGateway.CIRCUIT_BREAKER).orElseThrow();
     }
 
     @BeforeEach
@@ -78,6 +85,10 @@ class PaymentSimulatorIT extends AbstractIntegrationTest {
         jdbc.update("DELETE FROM payment");
         jdbc.update("DELETE FROM outbox_event");
         jdbc.update("DELETE FROM processed_message");
+        // El circuito del gateway es del contexto, compartido con las demás clases de IT: los fallos
+        // que dejaron otras no deben abrirlo aquí (ADR-014). No reset(): no cancela el paso
+        // programado a HALF_OPEN.
+        circuito.transitionToClosedState();
     }
 
     // ---------- fixtures ----------
