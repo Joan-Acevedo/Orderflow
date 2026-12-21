@@ -40,6 +40,35 @@ class StockItemTest {
     }
 
     @Test
+    void release_conReservadoSuficiente_devuelveDeReservadoADisponible() {
+        StockItem item = StockItem.rehydrate("SKU-1", 7, 5);
+
+        item.release(3);
+
+        // la operación inversa de reserve: el total (disponible + reservado) tampoco cambia
+        assertThat(item.available()).isEqualTo(10);
+        assertThat(item.reserved()).isEqualTo(2);
+    }
+
+    @Test
+    void release_porEncimaDeLoReservado_lanzaSinTocarLasExistencias() {
+        StockItem item = StockItem.rehydrate("SKU-1", 7, 2);
+
+        // liberar 3 de 2 dejaría reservado en negativo: el almacén está descuadrado, no es un
+        // desenlace de negocio
+        assertThatExceptionOfType(StockMismatchException.class).isThrownBy(() -> item.release(3));
+        assertThat(item.available()).isEqualTo(7);
+        assertThat(item.reserved()).isEqualTo(2);
+    }
+
+    @Test
+    void release_conCantidadNoPositiva_lanza() {
+        StockItem item = StockItem.rehydrate("SKU-1", 7, 2);
+
+        assertThatIllegalArgumentException().isThrownBy(() -> item.release(0));
+    }
+
+    @Test
     void rehydrate_conExistenciasNegativas_lanza() {
         assertThatIllegalArgumentException().isThrownBy(() -> StockItem.rehydrate("SKU-1", -1, 0));
     }

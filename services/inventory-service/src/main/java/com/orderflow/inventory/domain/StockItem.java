@@ -49,6 +49,32 @@ public final class StockItem {
         reserved += qty;
     }
 
+    /** Si hay al menos {@code qty} unidades apartadas que devolver. */
+    public boolean canRelease(int qty) {
+        return qty > 0 && qty <= reserved;
+    }
+
+    /**
+     * Devuelve {@code qty} de reservado a disponible: la operación inversa de {@link #reserve}.
+     *
+     * <p>Liberar más de lo apartado no es un desenlace de negocio, como sí lo es pedir más de lo
+     * disponible. Significa que este contador y las reservas que lo explican ya no cuadran, y
+     * seguir dejaría el reservado en negativo.
+     *
+     * @throws StockMismatchException si hay menos reservado que {@code qty}
+     */
+    public void release(int qty) {
+        if (qty <= 0) {
+            throw new IllegalArgumentException("qty debe ser positivo: " + qty);
+        }
+        if (!canRelease(qty)) {
+            throw new StockMismatchException(
+                    "No se pueden liberar %d de %s: solo hay %d reservadas".formatted(qty, sku, reserved));
+        }
+        reserved -= qty;
+        available += qty;
+    }
+
     public String sku() {
         return sku;
     }

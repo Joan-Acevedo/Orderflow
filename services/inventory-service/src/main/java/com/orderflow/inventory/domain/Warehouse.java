@@ -59,6 +59,45 @@ public final class Warehouse {
         return new ReservationOutcome.Reserved(StockReservation.create(orderId, lineas));
     }
 
+    /**
+     * Devuelve al disponible todo lo que apartó la reserva (compensación, RF-09) y devuelve la
+     * reserva liberada para que la aplicación la persista.
+     *
+     * <p>Como {@link #reserve}, comprueba todas las líneas antes de tocar ninguna. Liberar a medias
+     * dejaría la reserva en {@code RESERVED} con parte de su stock ya devuelto, y el siguiente
+     * intento lo devolvería otra vez.
+     *
+     * <p>Un SKU ausente o con menos reservado del que dice la reserva no es un desenlace de
+     * negocio, sino un almacén descuadrado: {@link StockMismatchException}, que la aplicación trata
+     * como permanente (ADR-015).
+     *
+     * @throws StockMismatchException si el almacén no cuadra con la reserva
+     * @throws IllegalStateException si la reserva ya estaba liberada; el no-op de una liberación
+     *     repetida lo decide la aplicación antes de llegar aquí, así que esto sería un bug
+     */
+    public StockReservation release(StockReservation reservation) {
+        if (reservation.isReleased()) {
+            throw new IllegalStateException("La reserva %s ya estaba liberada".formatted(reservation.id()));
+        }
+        List<ReservationLine> lineas = agregarPorSku(reservation.lines());
+        for (ReservationLine linea : lineas) {
+            StockItem item = porSku.get(linea.sku());
+            if (item == null) {
+                throw new StockMismatchException("La reserva %s aparta %s, que no está en el almacén cargado"
+                        .formatted(reservation.id(), linea.sku()));
+            }
+            if (!item.canRelease(linea.qty())) {
+                throw new StockMismatchException("La reserva %s aparta %d de %s, pero solo hay %d reservadas"
+                        .formatted(reservation.id(), linea.qty(), linea.sku(), item.reserved()));
+            }
+        }
+
+        for (ReservationLine linea : lineas) {
+            porSku.get(linea.sku()).release(linea.qty());
+        }
+        return reservation.release();
+    }
+
     /** Las existencias tras la operación, para que la aplicación las persista. */
     public Collection<StockItem> items() {
         return porSku.values();

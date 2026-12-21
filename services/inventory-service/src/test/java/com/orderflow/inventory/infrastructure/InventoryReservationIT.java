@@ -43,15 +43,10 @@ import com.orderflow.testing.OutboxProbe;
  * test asierta sobre lo que la transacción escribió, no sobre lo que un job asíncrono alcanzó
  * a publicar. Que salgan al broker ya lo prueba {@code OutboxPublisherIT}.
  *
- * <p>{@code concurrency=1} para que el orden de entrega sea determinista en el test del evento
- * sin manejador; en producción la concurrencia es la de {@code application.yml}.
+ * <p>La liberación de stock que llega por esta misma cola ({@code payment.failed.v1}) tiene su
+ * propio test: {@code StockReleaseIT}.
  */
-@SpringBootTest(
-        properties = {
-            "orderflow.outbox.publisher.enabled=false",
-            "spring.rabbitmq.listener.simple.concurrency=1",
-            "spring.rabbitmq.listener.simple.max-concurrency=1"
-        })
+@SpringBootTest(properties = "orderflow.outbox.publisher.enabled=false")
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 class InventoryReservationIT extends AbstractIntegrationTest {
 
@@ -237,23 +232,6 @@ class InventoryReservationIT extends AbstractIntegrationTest {
         JsonNode evento = esperarEventoEnOutbox(orderId, InventoryReservationFailedV1.TYPE);
         assertThat(evento.get("data").get("reason").asText()).isEqualTo("UNKNOWN_SKU");
         assertThat(reservasDe(orderId)).isZero();
-    }
-
-    @Test
-    void mensajeDeUnTipoSinManejador_seDescartaConAckYNoBloqueaLaCola() {
-        String sku = unSkuNuevo(5);
-        UUID orderId = UUID.randomUUID();
-        String idIgnorado = "01IGNORADOIGNORADOIGNORAD0";
-
-        // payment.failed.v1 está enlazado a esta cola desde la tarea 1.7, pero su manejador
-        // (liberar el stock) no llega hasta la 3.6
-        publicar("payment.failed.v1", idIgnorado, "{}");
-        publicar(unaOrden(orderId, sku, 1));
-
-        esperarEventoEnOutbox(orderId, InventoryReservedV1.TYPE);
-        assertThat(marcado(idIgnorado)).isFalse();
-        // ni se reintenta ni ensucia la DLQ: nadie lo maneja todavía, no está roto
-        assertThat(enLaDlq()).isZero();
     }
 
     @Test

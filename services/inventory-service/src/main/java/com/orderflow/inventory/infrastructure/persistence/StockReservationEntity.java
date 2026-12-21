@@ -70,6 +70,10 @@ public class StockReservationEntity {
         return status;
     }
 
+    public void setStatus(ReservationStatus status) {
+        this.status = status;
+    }
+
     public String getLines() {
         return lines;
     }
@@ -80,5 +84,9 @@ public class StockReservationEntity {
 
     public Instant getReleasedAt() {
         return releasedAt;
+    }
+
+    public void setReleasedAt(Instant releasedAt) {
+        this.releasedAt = releasedAt;
     }
 }

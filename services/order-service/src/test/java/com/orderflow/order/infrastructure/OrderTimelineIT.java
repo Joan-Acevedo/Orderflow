@@ -34,6 +34,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.orderflow.events.EventData;
 import com.orderflow.events.EventEnvelope;
 import com.orderflow.events.EventJson;
+import com.orderflow.events.InventoryReleasedV1;
 import com.orderflow.events.InventoryReservationFailedV1;
 import com.orderflow.events.InventoryReservedV1;
 import com.orderflow.events.OrderCancelledV1;
@@ -284,6 +285,33 @@ class OrderTimelineIT extends AbstractIntegrationTest {
         // COMPENSATING no es terminal: la orden no se cierra hasta que el stock vuelva (3.6)
         assertThat(eventoEnOutbox(orderId, OrderCancelledV1.TYPE)).isEmpty();
         assertThat(eventoEnOutbox(orderId, OrderConfirmedV1.TYPE)).isEmpty();
+    }
+
+    @Test
+    void saga_pagoFallidoYStockLiberado_cancelaLaOrdenConElMotivoDelPago() {
+        UUID orderId = crearOrden();
+        publicarReservaDe(orderId);
+        esperarEstado(orderId, "INVENTORY_RESERVED");
+        publicar(orderId, new PaymentFailedV1(orderId, PaymentFailedV1.Reason.CARD_DECLINED, false));
+        esperarEstado(orderId, "COMPENSATING");
+
+        // inventory-service copia el motivo del pago a la liberación (ADR-015)
+        publicar(orderId, new InventoryReleasedV1(orderId, UUID.randomUUID(), "CARD_DECLINED"));
+
+        esperarEstado(orderId, "CANCELLED");
+        assertThat(resumenDelTimeline(orderId))
+                .containsExactly(
+                        "inventory.reserved.v1:PENDING→INVENTORY_RESERVED:APPLIED",
+                        "payment.failed.v1:INVENTORY_RESERVED→COMPENSATING:APPLIED",
+                        "inventory.released.v1:COMPENSATING→CANCELLED:APPLIED");
+        JsonNode cancelado = leerJson(eventoEnOutbox(orderId, OrderCancelledV1.TYPE)
+                .orElseThrow()
+                .get("payload")
+                .toString());
+        // la orden cancelada dice por qué: la tarjeta, no un "falló el pago" genérico
+        assertThat(cancelado.get("data").get("reason").asText()).isEqualTo("CARD_DECLINED");
+        assertThat(eventoEnOutbox(orderId, OrderConfirmedV1.TYPE)).isEmpty();
+        assertThat(enLaDlq()).isZero();
     }
 
     @Test

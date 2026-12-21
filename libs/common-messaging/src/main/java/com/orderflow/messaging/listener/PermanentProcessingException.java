@@ -9,4 +9,13 @@ public class PermanentProcessingException extends RuntimeException {
     public PermanentProcessingException(String message) {
         super(message);
     }
+
+    /**
+     * Para cuando el consumidor reconoce como permanente una excepción que el clasificador no puede
+     * conocer, como una de su propio dominio. La causa se conserva: el diagnóstico de la DLQ
+     * describe la causa raíz (ADR-012), no este envoltorio.
+     */
+    public PermanentProcessingException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

@@ -54,6 +54,24 @@ public final class StockReservation {
         return new StockReservation(id, orderId, List.copyOf(lines), status, createdAt, releasedAt);
     }
 
+    /**
+     * La misma reserva, liberada ahora. Devuelve otra instancia y deja esta intacta.
+     *
+     * <p>Liberar dos veces es un error aquí, no un no-op: el no-op de la compensación (ADR-015) lo
+     * decide la aplicación mirando {@link #isReleased()} antes de tocar el stock. Si este método lo
+     * absorbiera en silencio, el stock ya se habría devuelto dos veces cuando se enterase.
+     */
+    public StockReservation release() {
+        if (isReleased()) {
+            throw new IllegalStateException("La reserva %s de la orden %s ya estaba liberada".formatted(id, orderId));
+        }
+        return new StockReservation(id, orderId, lines, ReservationStatus.RELEASED, createdAt, Instant.now());
+    }
+
+    public boolean isReleased() {
+        return status == ReservationStatus.RELEASED;
+    }
+
     public UUID id() {
         return id;
     }

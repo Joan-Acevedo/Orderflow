@@ -3,8 +3,6 @@ package com.orderflow.inventory.infrastructure.messaging;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
@@ -13,6 +11,7 @@ import com.orderflow.events.EventEnvelope;
 import com.orderflow.events.EventJson;
 import com.orderflow.events.OrderCreatedV1;
 import com.orderflow.events.PaymentFailedV1;
+import com.orderflow.inventory.application.ReleaseStockService;
 import com.orderflow.inventory.application.ReserveStockService;
 import com.orderflow.messaging.idempotency.IdempotentHandler;
 import com.orderflow.messaging.listener.ManualAckDispatcher;
@@ -21,11 +20,17 @@ import com.orderflow.messaging.topology.OrderflowTopology;
 import com.rabbitmq.client.Channel;
 
 /**
- * Consume {@code q.inventory.order-created} (RF-04). El ack es manual siempre (invariante 3):
- * el mensaje se confirma cuando la transacción ya comiteó, nunca antes.
+ * Consume {@code q.inventory.order-created}, que trae dos tipos de evento: {@code order.created.v1}
+ * reserva el stock (RF-04) y {@code payment.failed.v1} lo libera (compensación, RF-09). El ack es
+ * manual siempre (invariante 3): el mensaje se confirma cuando la transacción ya comiteó, nunca
+ * antes.
+ *
+ * <p>El nombre de la clase y el de {@link #CONSUMER} siguen al de la cola, no a un evento. Que la
+ * liberación entre por la cola de reservas no justifica renombrar una cola durable ni partir en dos
+ * las marcas de {@code processed_message} y las métricas de un mismo consumidor.
  *
  * <p>El efecto de negocio pasa por el {@link IdempotentHandler} (invariante 2), que mete la
- * marca de deduplicación en la misma transacción que la reserva.
+ * marca de deduplicación en la misma transacción que la reserva o la liberación.
  *
  * <p>El ack y el rechazo los lleva el {@link ManualAckDispatcher}, compartido por los tres
  * consumidores: aquí solo queda decidir qué se hace con el mensaje.
@@ -33,18 +38,21 @@ import com.rabbitmq.client.Channel;
 @Component
 public class OrderCreatedListener {
 
-    private static final Logger log = LoggerFactory.getLogger(OrderCreatedListener.class);
-
     /** Identifica a este consumidor en {@code processed_message} y en las métricas. */
     static final String CONSUMER = "inventory.order-created";
 
     private final ReserveStockService reserveStock;
+    private final ReleaseStockService releaseStock;
     private final IdempotentHandler idempotent;
     private final ManualAckDispatcher dispatcher;
 
     public OrderCreatedListener(
-            ReserveStockService reserveStock, IdempotentHandler idempotent, ManualAckDispatcher dispatcher) {
+            ReserveStockService reserveStock,
+            ReleaseStockService releaseStock,
+            IdempotentHandler idempotent,
+            ManualAckDispatcher dispatcher) {
         this.reserveStock = reserveStock;
+        this.releaseStock = releaseStock;
         this.idempotent = idempotent;
         this.dispatcher = dispatcher;
     }
@@ -57,23 +65,26 @@ public class OrderCreatedListener {
     private void procesar(Message message) {
         String messageId = message.getMessageProperties().getMessageId();
         String type = message.getMessageProperties().getType();
+        String cuerpo = new String(message.getBody(), StandardCharsets.UTF_8);
         // Se despacha por el `type` del sobre y no por la routing key recibida: un mensaje que
         // vuelve de un escalón de retry trae como routing key el nombre de la cola, y el tipo no
         // cambia.
-        if (PaymentFailedV1.TYPE.equals(type)) {
-            // La cola también está enlazada a payment.failed.v1, que dispara la liberación de
-            // stock en la tarea 3.6. Hasta entonces se descarta con ack: reintentarlo o
-            // mandarlo a la DLQ solo ensuciaría la señal de un evento que aún nadie maneja.
-            log.info("Tipo {} sin manejador todavía (message_id={}); se descarta", type, messageId);
-            return;
+        switch (type) {
+            case OrderCreatedV1.TYPE -> {
+                EventEnvelope<OrderCreatedV1> envelope = EventJson.readEnvelope(cuerpo, OrderCreatedV1.class);
+                idempotent.handle(CONSUMER, messageId, () -> reserveStock.reserve(envelope));
+            }
+            case PaymentFailedV1.TYPE -> {
+                // La compensación (RF-09): el cobro falló y el stock apartado vuelve al disponible.
+                EventEnvelope<PaymentFailedV1> envelope = EventJson.readEnvelope(cuerpo, PaymentFailedV1.class);
+                idempotent.handle(CONSUMER, messageId, () -> releaseStock.release(envelope));
+            }
+            // Esta cola enumera sus tipos, sin comodines: cualquier otro es un binding mal puesto, y
+            // descartarlo con ack borraría la única prueba. Sin tipo tampoco se sabe qué hacer: el
+            // `case null` evita el NullPointerException del switch, que se reintentaría como
+            // transitorio.
+            case null, default ->
+                throw new PermanentProcessingException("Tipo de evento desconocido para " + CONSUMER + ": " + type);
         }
-        if (!OrderCreatedV1.TYPE.equals(type)) {
-            // Esta cola enumera sus tipos, sin comodines: cualquier otro es un binding mal
-            // puesto. Descartarlo con ack borraría la única prueba.
-            throw new PermanentProcessingException("Tipo de evento desconocido para " + CONSUMER + ": " + type);
-        }
-        String cuerpo = new String(message.getBody(), StandardCharsets.UTF_8);
-        EventEnvelope<OrderCreatedV1> envelope = EventJson.readEnvelope(cuerpo, OrderCreatedV1.class);
-        idempotent.handle(CONSUMER, messageId, () -> reserveStock.reserve(envelope));
     }
 }
