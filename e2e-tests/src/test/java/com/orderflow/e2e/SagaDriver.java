@@ -3,7 +3,10 @@ package com.orderflow.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +29,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.orderflow.events.EventJson;
 import com.orderflow.messaging.topology.OrderflowTopology;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+
 /**
  * Lo que hace un test e2e con la pila levantada: sembrar stock, crear una orden por HTTP, esperar
  * a que la saga la mueva y mirar el resultado en cada servicio. Lo comparten el flujo feliz y la
@@ -41,17 +47,49 @@ final class SagaDriver {
     /** RNF-03: la saga completa por debajo de 30 s. No es un margen, es el requisito. */
     static final Duration LIMITE_SAGA = Duration.ofSeconds(30);
 
+    /**
+     * Cuánto puede tardar la pila en terminar las sagas después de que vuelva lo que se cayó
+     * (ADR-018). Corre con la configuración de producción y no con una recortada.
+     *
+     * <ul>
+     *   <li>El publicador del outbox espera {@code 2^intentos} s entre intentos fallidos. Con el
+     *       broker caído medio minuto, una fila puede volver a intentarse hasta un minuto después.
+     *   <li>Un consumidor que pierde la conexión la recupera cada 5 s.
+     *   <li>Un fallo transitorio va al primer escalón (5 s) y, si vuelve a fallar, al segundo (30 s).
+     * </ul>
+     *
+     * No es el plazo de RNF-03: ese mide una saga sin fallos. Este mide la recuperación.
+     */
+    static final Duration LIMITE_RECUPERACION = Duration.ofMinutes(3);
+
+    /**
+     * Cómo se llaman los consumidores en {@code processed_message} y en las métricas. Las constantes
+     * de los listeners son privadas del paquete del servicio; si cambiaran, los contadores de la
+     * suite de caos se quedarían en cero y sus aserciones de "un duplicado" fallarían.
+     */
+    static final String CONSUMIDOR_DE_PAYMENT = "payment.inventory-reserved";
+
+    static final String CONSUMIDOR_DE_LA_SAGA = "order.saga";
+
+    /** Las colas de trabajo que tienen consumidor en la pila. La de notificaciones aún no lo tiene. */
+    private static final List<String> COLAS_DE_LA_SAGA = List.of(
+            OrderflowTopology.QUEUE_ORDER_SAGA,
+            OrderflowTopology.QUEUE_INVENTORY_ORDER_CREATED,
+            OrderflowTopology.QUEUE_PAYMENT_INVENTORY_RESERVED);
+
+    private final OrderflowStack pila;
     private final TestRestTemplate http;
     private final JdbcTemplate orderDb;
     private final JdbcTemplate inventoryDb;
-    private final JdbcTemplate paymentDb;
     private final RabbitAdmin rabbit;
 
     SagaDriver(OrderflowStack pila) {
+        this.pila = pila;
         this.http = pila.http();
         this.orderDb = pila.orderDb();
         this.inventoryDb = pila.inventoryDb();
-        this.paymentDb = pila.paymentDb();
+        // La de pagos no se guarda: la saga estancada reinicia payment-service, y el pool del
+        // contexto anterior queda cerrado
         this.rabbit = pila.rabbitAdmin();
     }
 
@@ -97,9 +135,13 @@ final class SagaDriver {
     // ---------- esperas ----------
 
     void esperarEstado(UUID orderId, String esperado) {
+        esperarEstado(orderId, esperado, LIMITE_SAGA);
+    }
+
+    void esperarEstado(UUID orderId, String esperado, Duration limite) {
         try {
             Awaitility.await("la orden " + orderId + " llega a " + esperado)
-                    .atMost(LIMITE_SAGA)
+                    .atMost(limite)
                     .pollInterval(Duration.ofMillis(250))
                     .until(() -> esperado.equals(estadoDe(orderId)));
         } catch (ConditionTimeoutException agotado) {
@@ -172,16 +214,128 @@ final class SagaDriver {
     }
 
     Map<String, Object> cobroDe(UUID orderId) {
-        return paymentDb.queryForMap("SELECT status, amount, failure_reason FROM payment WHERE order_id = ?", orderId);
+        return pila.paymentDb()
+                .queryForMap("SELECT status, amount, failure_reason FROM payment WHERE order_id = ?", orderId);
+    }
+
+    // ---------- consultas de la suite de caos ----------
+    // Devuelven listas y no una fila: lo que se comprueba bajo caos es justo que no haya dos.
+
+    List<Map<String, Object>> reservasDe(UUID orderId) {
+        return inventoryDb.queryForList("SELECT status FROM stock_reservation WHERE order_id = ?", orderId);
+    }
+
+    /** Cada cobro con la devolución que tenga, si la tiene. */
+    List<Map<String, Object>> cobrosDe(UUID orderId) {
+        return pila.paymentDb()
+                .queryForList(
+                        "SELECT p.status, r.id AS refund_id FROM payment p "
+                                + "LEFT JOIN refund r ON r.payment_id = p.id WHERE p.order_id = ?",
+                        orderId);
+    }
+
+    /**
+     * Lo que cada servicio escribió en su outbox para la orden. Van ordenadas por {@code created_at},
+     * que es la hora de <b>inicio</b> de su transacción: dos transacciones que se solapan pueden
+     * quedar al revés de como comitearon. Solo es el orden real si una empezó después de que la otra
+     * terminara.
+     */
+    List<Map<String, Object>> outboxDeOrder(UUID orderId) {
+        return outboxDe(orderDb, orderId);
+    }
+
+    List<Map<String, Object>> outboxDeInventory(UUID orderId) {
+        return outboxDe(inventoryDb, orderId);
+    }
+
+    List<Map<String, Object>> outboxDePayment(UUID orderId) {
+        return outboxDe(pila.paymentDb(), orderId);
+    }
+
+    /** El {@code message_id} con el que salió un evento: es la clave de deduplicación. */
+    static String messageIdDe(Map<String, Object> filaDeOutbox) {
+        return leerJson(filaDeOutbox.get("headers").toString())
+                .get("message_id")
+                .asText();
+    }
+
+    boolean paymentProceso(String messageId) {
+        Integer marcas = pila.paymentDb()
+                .queryForObject(
+                        "SELECT count(*) FROM processed_message WHERE consumer_name = ? AND message_id = ?",
+                        Integer.class,
+                        CONSUMIDOR_DE_PAYMENT,
+                        messageId);
+        return marcas != null && marcas == 1;
+    }
+
+    boolean paymentTieneLapida(UUID orderId) {
+        Integer lapidas = pila.paymentDb()
+                .queryForObject("SELECT count(*) FROM timed_out_order WHERE order_id = ?", Integer.class, orderId);
+        return lapidas != null && lapidas == 1;
+    }
+
+    /**
+     * Hace que la última transición de la orden parezca de hace {@code tiempo}, como en
+     * {@code SagaTimeoutIT}: no se esperan los 2 min del umbral. Con la hora de la JVM, que es con
+     * la que el job calcula el corte.
+     */
+    void retrasarUltimaTransicion(UUID orderId, Duration tiempo) {
+        orderDb.update(
+                "UPDATE orders SET status_changed_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minus(tiempo)),
+                orderId);
+    }
+
+    /**
+     * Espera a que no quede nada en vuelo: ningún evento sin publicar en los tres outbox y las colas
+     * de trabajo y de retry vacías durante un segundo seguido. Lo usan los tests que cuentan
+     * duplicados o fallos con un delta exacto. Un mensaje que dejó otro test y llega en mitad de la
+     * cuenta sumaría uno sin que el sistema haya hecho nada mal.
+     *
+     * <p>El conteo de una cola solo ve lo que espera, no lo que un consumidor tiene entre manos. Por
+     * eso el reposo tiene que durar: un mensaje en proceso termina dentro de ese segundo.
+     */
+    void esperarReposo() {
+        List<String> colas = new ArrayList<>();
+        for (String cola : COLAS_DE_LA_SAGA) {
+            colas.add(cola);
+            pila.escalonesDeRetry().forEach(ttl -> colas.add(OrderflowTopology.retryQueueOf(cola, ttl)));
+        }
+        Awaitility.await("la pila se queda sin nada en vuelo")
+                .atMost(LIMITE_RECUPERACION)
+                .during(Duration.ofSeconds(1))
+                .pollInterval(Duration.ofMillis(200))
+                .until(() -> pendientesEnLosOutbox() == 0 && colas.stream().allMatch(cola -> mensajesEn(cola) == 0));
+    }
+
+    private int pendientesEnLosOutbox() {
+        int pendientes = 0;
+        for (JdbcTemplate db : List.of(orderDb, inventoryDb, pila.paymentDb())) {
+            Integer filas =
+                    db.queryForObject("SELECT count(*) FROM outbox_event WHERE published_at IS NULL", Integer.class);
+            pendientes += filas != null ? filas : 0;
+        }
+        return pendientes;
+    }
+
+    int mensajesEn(String cola) {
+        QueueInformation info = rabbit.getQueueInfo(cola);
+        assertThat(info).as("la cola %s no existe", cola).isNotNull();
+        return info.getMessageCount();
+    }
+
+    /** Suma los contadores que casan: sin etiqueta {@code tier}, por ejemplo, cuenta todos los escalones. */
+    static double contador(MeterRegistry meters, String nombre, String... etiquetas) {
+        return meters.find(nombre).tags(etiquetas).counters().stream()
+                .mapToDouble(Counter::count)
+                .sum();
     }
 
     /** Cuántos mensajes hay en la DLQ de cada cola de trabajo, por nombre de cola. */
     Map<String, Integer> profundidadDeLasDlq() {
         Map<String, Integer> profundidad = new LinkedHashMap<>();
-        for (String cola : List.of(
-                OrderflowTopology.QUEUE_ORDER_SAGA,
-                OrderflowTopology.QUEUE_INVENTORY_ORDER_CREATED,
-                OrderflowTopology.QUEUE_PAYMENT_INVENTORY_RESERVED)) {
+        for (String cola : COLAS_DE_LA_SAGA) {
             String dlq = OrderflowTopology.deadLetterQueueOf(cola);
             QueueInformation info = rabbit.getQueueInfo(dlq);
             assertThat(info)
@@ -190,6 +344,13 @@ final class SagaDriver {
             profundidad.put(dlq, info.getMessageCount());
         }
         return profundidad;
+    }
+
+    private static List<Map<String, Object>> outboxDe(JdbcTemplate db, UUID orderId) {
+        return db.queryForList(
+                "SELECT event_type, payload::text AS payload, headers::text AS headers, published_at "
+                        + "FROM outbox_event WHERE aggregate_id = ? ORDER BY created_at, id",
+                orderId.toString());
     }
 
     private List<Map<String, Object>> filasDeOutbox(UUID orderId, String eventType) {

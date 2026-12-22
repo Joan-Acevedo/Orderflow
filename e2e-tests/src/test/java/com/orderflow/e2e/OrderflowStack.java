@@ -17,8 +17,10 @@ import java.util.UUID;
 
 import javax.sql.DataSource;
 
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.boot.Banner;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -33,9 +35,13 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.orderflow.inventory.InventoryServiceApplication;
+import com.orderflow.messaging.retry.RetryProperties;
 import com.orderflow.order.OrderServiceApplication;
 import com.orderflow.payment.PaymentServiceApplication;
+import com.orderflow.testing.ContainerLifecycle;
 import com.orderflow.testing.SharedContainers;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * Los tres servicios de la saga corriendo a la vez contra el mismo Postgres y el mismo
@@ -67,11 +73,19 @@ import com.orderflow.testing.SharedContainers;
  * </ul>
  *
  * Son las dos únicas diferencias con la configuración real, y ambas existen para restaurar una
- * separación que fuera del test ya está dada. Lo que NO cubre este enfoque es el empaquetado:
- * que las imágenes arranquen con su {@code docker-compose} lo verifica la demo de la tarea 4.6.
+ * separación que fuera del test ya está dada. El interceptor de la suite de caos no cuenta como
+ * tercera: mientras ningún test lo arme, deja pasar cada llamada tal cual. Lo que NO cubre este
+ * enfoque es el empaquetado: que las imágenes arranquen con su {@code docker-compose} lo verifica
+ * la demo de la tarea 4.6.
  *
  * <p>Se levanta una vez por JVM, como los contenedores: arrancar tres contextos de Spring por
  * clase de test costaría más que todo lo que se está probando.
+ *
+ * <p><b>Lo que la suite de caos rompe (ADR-018).</b> Los contenedores los para
+ * {@link ContainerLifecycle}. {@code payment-service} se puede apagar y volver a levantar contra la
+ * misma base, o dejar vivo sin consumir. Cada contexto lleva instalado {@link CaidaAntesDelAck},
+ * inerte hasta que un test lo arma. Quien rompa algo llama a {@link #restaurar()} al terminar: la
+ * pila es de toda la JVM.
  */
 public final class OrderflowStack {
 
@@ -83,10 +97,14 @@ public final class OrderflowStack {
 
     private static OrderflowStack instancia;
 
+    private final CaidaAntesDelAck caidaAntesDelAck = new CaidaAntesDelAck();
     private final ConfigurableApplicationContext order;
     private final ConfigurableApplicationContext inventory;
-    private final ConfigurableApplicationContext payment;
+    /** El único que se reemplaza: la saga estancada lo apaga y lo vuelve a levantar. */
+    private volatile ConfigurableApplicationContext payment;
+
     private final TestRestTemplate http;
+    private final RabbitTemplate rabbit;
 
     /** Levanta la pila la primera vez que se pide y la reutiliza en el resto de la suite. */
     public static synchronized OrderflowStack levantada() {
@@ -107,7 +125,7 @@ public final class OrderflowStack {
         this.order = arrancar(OrderServiceApplication.class, "order", BD_ORDER, WebApplicationType.SERVLET);
         this.inventory =
                 arrancar(InventoryServiceApplication.class, "inventory", BD_INVENTORY, WebApplicationType.NONE);
-        this.payment = arrancar(PaymentServiceApplication.class, "payment", BD_PAYMENT, WebApplicationType.NONE);
+        this.payment = arrancarPaymentService();
 
         int puerto = ((ServletWebServerApplicationContext) order).getWebServer().getPort();
         // Con timeouts: `crearOrden` hace un POST bloqueante fuera de cualquier Awaitility, así
@@ -116,6 +134,14 @@ public final class OrderflowStack {
                 .connectTimeout(Duration.ofSeconds(5))
                 .readTimeout(Duration.ofSeconds(15))
                 .rootUri("http://localhost:" + puerto));
+
+        // Conexión propia del test, no la de un servicio: el test publica como un productor de
+        // fuera, y lo que haga con ella no se mezcla con los canales ni con las métricas de nadie
+        CachingConnectionFactory conexion = new CachingConnectionFactory(
+                SharedContainers.RABBITMQ.getHost(), SharedContainers.RABBITMQ.getAmqpPort());
+        conexion.setUsername(SharedContainers.RABBITMQ.getAdminUsername());
+        conexion.setPassword(SharedContainers.RABBITMQ.getAdminPassword());
+        this.rabbit = new RabbitTemplate(conexion);
     }
 
     // ---------- lo que usan los tests ----------
@@ -133,6 +159,10 @@ public final class OrderflowStack {
         return jdbc(inventory);
     }
 
+    /**
+     * La base del payment-service que esté corriendo. Hay que pedirla cada vez: si el servicio se
+     * reinició, la del contexto anterior tiene el pool cerrado.
+     */
     public JdbcTemplate paymentDb() {
         return jdbc(payment);
     }
@@ -142,15 +172,89 @@ public final class OrderflowStack {
         return new RabbitAdmin(order.getBean(RabbitTemplate.class).getConnectionFactory());
     }
 
+    /** Para publicar y leer como un cliente cualquiera del broker, sin pasar por ningún servicio. */
+    public RabbitTemplate rabbit() {
+        return rabbit;
+    }
+
+    /** Los TTL de los escalones, de los que salen los nombres de las colas de retry. */
+    public List<Duration> escalonesDeRetry() {
+        return order.getBean(RetryProperties.class).tiers();
+    }
+
+    public MeterRegistry orderMeters() {
+        return order.getBean(MeterRegistry.class);
+    }
+
+    /** Las del payment-service que esté corriendo: si se reinició, los contadores empiezan de cero. */
+    public MeterRegistry paymentMeters() {
+        return payment.getBean(MeterRegistry.class);
+    }
+
+    // ---------- lo que rompe la suite de caos ----------
+
+    CaidaAntesDelAck caidaAntesDelAck() {
+        return caidaAntesDelAck;
+    }
+
+    /**
+     * Apaga payment-service. Es un apagado ordenado, no un {@code kill -9}: los listeners acaban y
+     * confirman lo que tienen entre manos (ADR-018). Los mensajes que lleguen después se acumulan en
+     * su cola, que es durable.
+     */
+    public synchronized void detenerPayment() {
+        if (payment.isActive()) {
+            payment.close();
+        }
+    }
+
+    /** Levanta otra vez payment-service contra la misma base, si está apagado. */
+    public synchronized void arrancarPayment() {
+        if (!payment.isActive()) {
+            payment = arrancarPaymentService();
+        }
+    }
+
+    /**
+     * El servicio sigue vivo pero deja de consumir: sus mensajes se acumulan en la cola. Al parar,
+     * los contenedores devuelven a la cola lo que tenían precargado sin procesar.
+     */
+    public void pausarConsumoDePayment() {
+        payment.getBean(RabbitListenerEndpointRegistry.class).stop();
+    }
+
+    public void reanudarConsumoDePayment() {
+        payment.getBean(RabbitListenerEndpointRegistry.class).start();
+    }
+
+    /**
+     * Deja la pila como estaba: contenedores arriba y aceptando clientes, payment-service vivo y
+     * consumiendo, el interceptor desarmado. Se puede llamar siempre, se haya roto algo o no.
+     */
+    public synchronized void restaurar() {
+        caidaAntesDelAck.desarmar();
+        ContainerLifecycle.start(SharedContainers.RABBITMQ);
+        ContainerLifecycle.start(SharedContainers.POSTGRES);
+        arrancarPayment();
+        reanudarConsumoDePayment();
+    }
+
     // ---------- arranque ----------
 
-    private static ConfigurableApplicationContext arrancar(
+    private ConfigurableApplicationContext arrancarPaymentService() {
+        return arrancar(PaymentServiceApplication.class, "payment", BD_PAYMENT, WebApplicationType.NONE);
+    }
+
+    private ConfigurableApplicationContext arrancar(
             Class<?> aplicacion, String servicio, String baseDeDatos, WebApplicationType tipoWeb) {
         Path recursos = recursosDe(servicio);
         Credenciales duenio = prepararBase(baseDeDatos);
         return new SpringApplicationBuilder(aplicacion)
                 .web(tipoWeb)
                 .bannerMode(Banner.Mode.OFF)
+                // Antes del refresh, para que envuelva el dispatcher antes de que se inyecte en los
+                // listeners. Desarmado no cambia nada (ADR-018).
+                .initializers(contexto -> contexto.getBeanFactory().addBeanPostProcessor(caidaAntesDelAck))
                 // La configuración real del servicio, como propiedades por defecto: es la
                 // precedencia más baja, así que los argumentos de abajo la sobrescriben.
                 .properties(leerYaml(recursos.resolve("application.yml")))
