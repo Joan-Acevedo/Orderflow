@@ -54,7 +54,8 @@ El resto:
 - **El rechazo SMTP se clasifica por su código.** Un 5xx es permanente y va a la DLQ al primer
   intento. Un 4xx, un fallo de conexión o un timeout es transitorio y va al escalón siguiente. El
   adaptador de correo lee el código de `getMessageExceptions()` y lanza
-  `PermanentProcessingException` para los 5xx.
+  `PermanentProcessingException` para los 5xx. Si el servidor ya respondió 250 al DATA y lo único
+  que falla es el cierre (el QUIT), el email cuenta como enviado: reintentarlo lo duplicaría.
 - **El destinatario es fijo y configurable** (`ORDERFLOW_NOTIFICATION_TO`, por defecto
   `customers@orderflow.test`). El `orderId` va en el asunto y en el header `X-Orderflow-Order-Id`.
   El texto está en inglés, como el README: es lo que se ve en la demo.
