@@ -1,7 +1,10 @@
 package com.orderflow.messaging.listener;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -9,6 +12,7 @@ import org.springframework.amqp.core.Message;
 
 import com.orderflow.messaging.dlq.DeadLetterPublisher;
 import com.orderflow.messaging.dlq.DeadLetterReason;
+import com.orderflow.messaging.idempotency.IdempotentHandler;
 import com.orderflow.messaging.retry.RetryScheduler;
 import com.rabbitmq.client.Channel;
 
@@ -56,6 +60,8 @@ public class ManualAckDispatcher {
     private final RetryScheduler retry;
     private final DeadLetterPublisher deadLetters;
     private final MeterRegistry meters;
+    /** Los consumidores cuyas series ya están registradas a cero (ver {@link #registerConsumer}). */
+    private final Set<String> consumidoresConSeries = ConcurrentHashMap.newKeySet();
 
     public ManualAckDispatcher(
             ErrorClassifier classifier, RetryScheduler retry, DeadLetterPublisher deadLetters, MeterRegistry meters) {
@@ -80,6 +86,7 @@ public class ManualAckDispatcher {
      */
     public void dispatch(String consumerName, Message message, Channel channel, MessageHandler handler)
             throws IOException {
+        seriesSinRiesgo(consumerName);
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
         // El ack va FUERA del try del manejador: si el canal se cae al confirmar, el efecto ya
         // comiteó y eso no es un fallo del consumidor. La excepción sube y RabbitMQ reentrega.
@@ -93,6 +100,47 @@ public class ManualAckDispatcher {
                 contarFallo(consumerName, KIND_TRANSIENT);
                 reintentarOALaDlq(consumerName, message, channel, transitorio.cause());
             }
+        }
+    }
+
+    /**
+     * Registra a cero todas las series de un consumidor: los cuatro desenlaces, los dos tipos de fallo
+     * y un reintento por escalón (ADR-021). Un contador con etiquetas que nace con su primer suceso no
+     * tiene un 0 anterior, y Prometheus no lo ve en {@code rate()} ni en {@code increase()}: el primer
+     * reintento después de arrancar no saldría en el dashboard.
+     *
+     * <p>Cada listener la llama al construirse, con su nombre de consumidor. Llamarla otra vez no hace
+     * nada, y {@link #dispatch} la llama también con cada mensaje por si un listener la olvida: así
+     * solo se pierde el desenlace del primer mensaje, no los de siempre.
+     */
+    public void registerConsumer(String consumerName) {
+        if (consumidoresConSeries.contains(consumerName)) {
+            return;
+        }
+        for (String result : List.of(
+                IdempotentHandler.RESULT_OK,
+                IdempotentHandler.RESULT_DUPLICATE,
+                IdempotentHandler.RESULT_RETRY,
+                IdempotentHandler.RESULT_DLQ)) {
+            desenlace(consumerName, result);
+        }
+        for (String kind : List.of(KIND_TRANSIENT, KIND_PERMANENT)) {
+            fallo(consumerName, kind);
+        }
+        retry.registerMeters(consumerName);
+        // Al final: si algo de arriba lanza, la próxima llamada lo vuelve a intentar
+        consumidoresConSeries.add(consumerName);
+    }
+
+    /**
+     * Va antes del ack, así que no puede lanzar: con ack manual, el mensaje se quedaría sin ack ni
+     * nack ocupando un hueco del prefetch. Sin sus series a cero el mensaje se procesa igual.
+     */
+    private void seriesSinRiesgo(String consumerName) {
+        try {
+            registerConsumer(consumerName);
+        } catch (RuntimeException e) {
+            log.warn("consumer={}: no se pudieron registrar sus métricas a cero", consumerName, e);
         }
     }
 
@@ -116,6 +164,7 @@ public class ManualAckDispatcher {
             aLaDlq(consumerName, message, channel, DeadLetterReason.RETRY_UNAVAILABLE, causa);
             return;
         }
+        contarDesenlace(consumerName, IdempotentHandler.RESULT_RETRY);
         log.warn(
                 "consumer={} falló procesando type={} message_id={} kind={}; se reintenta en {}",
                 consumerName,
@@ -132,17 +181,41 @@ public class ManualAckDispatcher {
      * la métrica. Lo que mide son intentos fallidos, no mensajes.
      */
     private void contarFallo(String consumerName, String kind) {
-        Counter.builder(METRIC_FAILURES)
-                .tag("consumer", consumerName)
-                .tag("kind", kind)
-                .register(meters)
-                .increment();
+        fallo(consumerName, kind).increment();
     }
 
+    /**
+     * El desenlace de un mensaje que falló, en {@code orderflow.messages.processed} (docs/PLAN.md §8.2).
+     * {@code ok} y {@code duplicate} los cuenta el {@link IdempotentHandler}; estos dos, que solo se
+     * deciden aquí, completan la cuenta.
+     */
+    private void contarDesenlace(String consumerName, String result) {
+        desenlace(consumerName, result).increment();
+    }
+
+    private Counter fallo(String consumerName, String kind) {
+        return Counter.builder(METRIC_FAILURES)
+                .tag("consumer", consumerName)
+                .tag("kind", kind)
+                .register(meters);
+    }
+
+    private Counter desenlace(String consumerName, String result) {
+        return Counter.builder(IdempotentHandler.METRIC_PROCESSED)
+                .tag("consumer", consumerName)
+                .tag("result", result)
+                .register(meters);
+    }
+
+    /**
+     * Se cuenta como {@code dlq} tanto si queda la copia con diagnóstico como si el mensaje sale por
+     * el DLX de la cola: en los dos casos acaba en la DLQ.
+     */
     private void aLaDlq(
             String consumerName, Message message, Channel channel, DeadLetterReason reason, RuntimeException causa)
             throws IOException {
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
+        contarDesenlace(consumerName, IdempotentHandler.RESULT_DLQ);
         log.error(
                 "consumer={} falló procesando type={} message_id={} reason={}; va a la DLQ",
                 consumerName,

@@ -15,6 +15,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    // Métricas (tarea 4.3, ADR-021): /actuator/prometheus, que raspa el Prometheus del compose
+    runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     // Trazado distribuido (tarea 4.1, ADR-019): Micrometer Tracing sobre OpenTelemetry, exportado
     // por OTLP a Jaeger. Solo en ejecución: ninguna clase del servicio usa la API de trazas; los
     // spans los abren Spring MVC y Spring AMQP.

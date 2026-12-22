@@ -57,6 +57,8 @@ public class OrderCreatedListener {
         this.releaseStock = releaseStock;
         this.idempotent = idempotent;
         this.dispatcher = dispatcher;
+        // sus métricas existen a cero desde el arranque, antes del primer mensaje (ADR-021)
+        dispatcher.registerConsumer(CONSUMER);
     }
 
     @RabbitListener(queues = OrderflowTopology.QUEUE_INVENTORY_ORDER_CREATED)

@@ -3,8 +3,7 @@ plugins {
     alias(libs.plugins.spring.boot)
 }
 
-// Consumidor puro: no expone HTTP. La superficie de actuator sobre web llega con la
-// observabilidad del Sprint 4 (tarea 4.3), cuando Prometheus tenga a quién raspar.
+// Consumidor: su única superficie HTTP es actuator, para que Prometheus lo raspe (tarea 4.3, ADR-021).
 dependencies {
     val bom = platform(libs.spring.boot.bom)
     implementation(bom)
@@ -17,6 +16,10 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    // Métricas (tarea 4.3, ADR-021). El servidor web es solo para servir /actuator/prometheus: el
+    // servicio no tiene ningún controlador.
+    implementation("org.springframework.boot:spring-boot-starter-web")
+    runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     // Trazado distribuido (tarea 4.1, ADR-019): Micrometer Tracing sobre OpenTelemetry, exportado
     // por OTLP a Jaeger. Solo en ejecución: ninguna clase del servicio usa la API de trazas; los
     // spans los abre Spring AMQP.

@@ -187,7 +187,12 @@ class RetryTierIT extends AbstractIntegrationTest {
         amqp.awaitDeadLetteredAtFirstAttempt(DLQ, "msg-roto", "permanent", ESPERA);
 
         assertThat(ENTREGAS).hasSize(1);
-        assertThat(meters.find(RetryScheduler.METRIC_RETRY).counters()).isEmpty();
+        // el dispatcher registra los escalones a cero con el primer mensaje del consumidor (ADR-021):
+        // lo que no puede haber es un reintento contado
+        assertThat(meters.find(RetryScheduler.METRIC_RETRY).counters().stream()
+                        .mapToDouble(Counter::count)
+                        .sum())
+                .isZero();
     }
 
     @Test

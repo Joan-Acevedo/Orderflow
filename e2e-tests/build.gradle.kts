@@ -17,6 +17,9 @@ dependencies {
     // La suite de caos lee los contadores de cada servicio (duplicados, fallos, reintentos).
     // common-messaging lo usa como `implementation`, así que no llega al classpath de compilación.
     testImplementation("io.micrometer:micrometer-core")
+    // MetricsContractIT lee el scrape de Prometheus de cada servicio (ADR-021). Los servicios traen
+    // el registro solo en ejecución, así que la clase se declara aquí para compilar.
+    testImplementation("io.micrometer:micrometer-registry-prometheus")
     // La pila guarda en memoria los spans de los tres servicios (ADR-019). Los servicios traen el SDK
     // solo en ejecución, así que el `SpanExporter` y el `SpanData` se declaran aquí para compilar.
     testImplementation("io.opentelemetry:opentelemetry-sdk-trace")
@@ -36,6 +39,18 @@ dependencies {
 //
 // La separación se restaura apuntando cada contexto a los recursos de SU módulo. Las rutas se
 // pasan desde aquí porque Gradle es quien sabe dónde quedaron; el harness solo las lee.
+// La configuración de Prometheus y Grafana (ADR-021): PrometheusRulesIT la pasa por promtool y
+// MetricsContractIT cruza el dashboard y las alertas con lo que exponen los servicios. Es entrada
+// de los tests: sin declararla, un cambio en infra/ dejaría la tarea al día y no se volvería a probar.
+val infra = rootProject.layout.projectDirectory.dir("infra")
+tasks.withType<Test>().configureEach {
+    inputs.dir(infra.dir("prometheus")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("prometheus")
+    inputs.dir(infra.dir("grafana")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("grafana")
+    inputs.file(infra.file("docker-compose.yml")).withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("compose")
+    systemProperty("orderflow.e2e.infra", infra.asFile.absolutePath)
+}
+
 listOf("order", "inventory", "payment").forEach { servicio ->
     val recursos = project(":services:$servicio-service")
         .layout

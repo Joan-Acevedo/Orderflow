@@ -1,0 +1,12 @@
+# Proveedor de dashboards (tarea 4.3, ADR-021): carga los .json de este directorio. El dashboard es
+# código: se cambia en el repo, no en la UI, y por eso no se puede guardar desde Grafana.
+apiVersion: 1
+
+providers:
+  - name: orderflow
+    folder: OrderFlow
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards

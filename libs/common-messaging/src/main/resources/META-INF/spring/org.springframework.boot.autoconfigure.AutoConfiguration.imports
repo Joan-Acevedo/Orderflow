@@ -1,4 +1,5 @@
 com.orderflow.messaging.OutboxAutoConfiguration
+com.orderflow.messaging.OutboxMetricsAutoConfiguration
 com.orderflow.messaging.TopologyAutoConfiguration
 com.orderflow.messaging.IdempotencyAutoConfiguration
 com.orderflow.messaging.ListenerAutoConfiguration

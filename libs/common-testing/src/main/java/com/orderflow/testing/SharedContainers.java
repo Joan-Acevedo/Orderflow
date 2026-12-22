@@ -40,11 +40,18 @@ public final class SharedContainers {
 
     public static final RabbitMQContainer RABBITMQ = new RabbitMQContainer("rabbitmq:4.3-management-alpine");
 
+    /** Puerto del plugin {@code rabbitmq_prometheus} dentro del contenedor. */
+    public static final int RABBITMQ_PROMETHEUS_PORT = 15692;
+
     static {
         POSTGRES.setPortBindings(List.of(puertoLibre() + ":5432"));
-        // se fijan los DOS puertos expuestos: si uno quedara dinámico, getMappedPort devolvería
+        // El plugin de Prometheus viene activo en la imagen; su puerto no lo expone RabbitMQContainer.
+        // Lo lee MetricsContractIT (e2e-tests), que cruza el dashboard con lo que el broker publica.
+        RABBITMQ.addExposedPorts(RABBITMQ_PROMETHEUS_PORT);
+        // se fijan TODOS los puertos que se usan: si uno quedara dinámico, getMappedPort devolvería
         // el valor cacheado antes del reinicio y apuntaría a la nada
-        RABBITMQ.setPortBindings(List.of(puertoLibre() + ":5672", puertoLibre() + ":15672"));
+        RABBITMQ.setPortBindings(List.of(
+                puertoLibre() + ":5672", puertoLibre() + ":15672", puertoLibre() + ":" + RABBITMQ_PROMETHEUS_PORT));
         POSTGRES.start();
         RABBITMQ.start();
     }

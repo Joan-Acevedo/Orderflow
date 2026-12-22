@@ -3,8 +3,7 @@ plugins {
     alias(libs.plugins.spring.boot)
 }
 
-// Consumidor puro: no expone HTTP. El endpoint de administración del simulador y la superficie
-// de actuator sobre web llegan con la observabilidad del Sprint 4.
+// Consumidor: su única superficie HTTP es actuator, para que Prometheus lo raspe (tarea 4.3, ADR-021).
 dependencies {
     val bom = platform(libs.spring.boot.bom)
     implementation(bom)
@@ -17,6 +16,10 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    // Métricas (tarea 4.3, ADR-021). El servidor web es solo para servir /actuator/prometheus: el
+    // servicio no tiene ningún controlador. Por aquí sale también el estado del circuit breaker.
+    implementation("org.springframework.boot:spring-boot-starter-web")
+    runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     // Circuit breaker del gateway (ADR-014). Sin spring-boot-starter-aop a propósito: se usa como
     // decorador, no con @CircuitBreaker. Trae resilience4j-micrometer, que publica su estado.
     // resilience4j-core declara kotlin-stdlib pero ninguna de sus clases lo usa; con él en el

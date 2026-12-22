@@ -51,11 +51,14 @@ public class ApplySagaEventService {
     private final OrderRepository orders;
     private final OrderEventLogRepository eventLog;
     private final OutboxAppender outbox;
+    private final SagaMetrics metrics;
 
-    public ApplySagaEventService(OrderRepository orders, OrderEventLogRepository eventLog, OutboxAppender outbox) {
+    public ApplySagaEventService(
+            OrderRepository orders, OrderEventLogRepository eventLog, OutboxAppender outbox, SagaMetrics metrics) {
         this.orders = orders;
         this.eventLog = eventLog;
         this.outbox = outbox;
+        this.metrics = metrics;
     }
 
     @Transactional
@@ -92,11 +95,24 @@ public class ApplySagaEventService {
         eventLog.append(entrada(command, origen, order.status(), SagaEventOutcome.APPLIED), orderId);
 
         if (order.status().isTerminal()) {
+            String motivo = motivoDeCancelacion(order, command);
             // El evento terminal se escribe en el outbox DENTRO de esta transacción
             // (invariante 1): o la orden queda cerrada y el evento sale, o ninguna de las dos.
-            append(command, terminalEvent(order, command));
+            append(command, terminalEvent(order, motivo));
+            metrics.orderClosed(order, motivo);
         }
         log.info("Orden {}: {} → {} por {}", orderId, origen, order.status(), command.eventType());
+    }
+
+    /**
+     * El motivo viene del evento que provocó el cierre; sin él, el timeline diría "cancelada" sin
+     * decir por qué. Una orden confirmada no tiene motivo.
+     */
+    private static String motivoDeCancelacion(Order order, SagaEventCommand command) {
+        if (order.status() != OrderStatus.CANCELLED) {
+            return null;
+        }
+        return command.reason() != null ? command.reason() : command.eventType();
     }
 
     private static OrderTimelineEntry entrada(
@@ -105,16 +121,10 @@ public class ApplySagaEventService {
                 command.eventType(), origen, destino, outcome, Instant.now(), command.payloadJson());
     }
 
-    private static EventData terminalEvent(Order order, SagaEventCommand command) {
+    private static EventData terminalEvent(Order order, String motivo) {
         return switch (order.status()) {
             case CONFIRMED -> new OrderConfirmedV1(order.id(), order.statusChangedAt());
-            case CANCELLED ->
-                new OrderCancelledV1(
-                        order.id(),
-                        // el motivo viene del evento que provocó el cierre; sin él, el timeline
-                        // diría "cancelada" sin decir por qué
-                        command.reason() != null ? command.reason() : command.eventType(),
-                        order.statusChangedAt());
+            case CANCELLED -> new OrderCancelledV1(order.id(), motivo, order.statusChangedAt());
             default -> throw new IllegalStateException("Estado terminal sin evento definido: " + order.status());
         };
     }

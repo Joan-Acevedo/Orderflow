@@ -1,0 +1,15 @@
+# Datasource de Grafana (tarea 4.3, ADR-021). El uid es fijo porque el dashboard lo referencia por
+# uid: con uno generado, cada `docker compose up` desde cero dejaría los paneles sin datos.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # El scrape_interval de ../../prometheus/prometheus.yml: Grafana no pide ventanas más finas
+      timeInterval: 5s

@@ -44,8 +44,17 @@ spring:
         # El span de consumo nace como hijo del que trae el header `traceparent` (ADR-019)
         observation-enabled: true
 
-# Traza distribuida (tarea 4.1, ADR-019): Micrometer Tracing → OTLP → Jaeger del compose.
+# Métricas (tarea 4.3, ADR-021): Prometheus raspa /actuator/prometheus. Traza distribuida (tarea 4.1,
+# ADR-019): Micrometer Tracing → OTLP → Jaeger del compose.
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      # Todas las métricas llevan el servicio que las emite (docs/PLAN.md §8.2)
+      service: ${spring.application.name}
   tracing:
     sampling:
       # Boot muestrea el 10 % por defecto y la saga de una orden saldría a trozos. Fuera de la

@@ -53,6 +53,8 @@ public class InventoryReservedListener {
         this.refundOnTimeout = refundOnTimeout;
         this.idempotent = idempotent;
         this.dispatcher = dispatcher;
+        // sus métricas existen a cero desde el arranque, antes del primer mensaje (ADR-021)
+        dispatcher.registerConsumer(CONSUMER);
     }
 
     @RabbitListener(queues = OrderflowTopology.QUEUE_PAYMENT_INVENTORY_RESERVED)

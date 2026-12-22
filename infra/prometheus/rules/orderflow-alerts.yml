@@ -1,0 +1,30 @@
+# Alertas de OrderFlow (tarea 4.3, docs/PLAN.md §8.2, ADR-021). Sus casos están en
+# ../tests/orderflow-alerts.test.yml y los corre PrometheusRulesIT (e2e-tests) con promtool.
+groups:
+  - name: orderflow-dlq
+    rules:
+      # Una DLQ no tiene consumidor: lo que entra se queda hasta que alguien lo mira (ADR-012). Más de
+      # 10 durante un minuto ya no es un mensaje envenenado suelto, es un fallo que se repite.
+      #
+      # Por cola: cada DLQ es la de un consumidor distinto, y cuatro DLQ con seis mensajes no son la
+      # misma incidencia que una con veinticuatro.
+      #
+      # ready + unacked: un peek de la DLQ (ADR-013) saca los mensajes y los devuelve, y mientras los
+      # tiene cuentan como unacked. Con solo `ready`, un peek en mitad del minuto reiniciaría el `for`.
+      #
+      # `[.]` y no `\.`: el mismo filtro vale igual en este YAML, en PromQL y en el JSON del dashboard.
+      - alert: DeadLetterQueueBacklog
+        expr: |
+          (
+              rabbitmq_queue_messages_ready{queue=~".+[.]dlq"}
+            + rabbitmq_queue_messages_unacked{queue=~".+[.]dlq"}
+          ) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "La DLQ {{ $labels.queue }} acumula {{ $value }} mensajes"
+          description: >-
+            Más de 10 mensajes durante al menos 1 minuto. El motivo de cada uno está en sus headers:
+            GET /api/v1/admin/dlq/{{ $labels.queue }} en order-service. Corregida la causa,
+            POST /api/v1/admin/dlq/{{ $labels.queue }}/replay los devuelve a su cola (ADR-013).
