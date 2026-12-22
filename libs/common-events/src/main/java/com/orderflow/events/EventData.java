@@ -16,7 +16,8 @@ public sealed interface EventData
                 InventoryReservationFailedV1,
                 InventoryReleasedV1,
                 PaymentSucceededV1,
-                PaymentFailedV1 {
+                PaymentFailedV1,
+                PaymentRefundedV1 {
 
     /** El {@code type} CloudEvents, formato {@code <agregado>.<hecho>.v<n>}. Es la routing key. */
     @JsonIgnore

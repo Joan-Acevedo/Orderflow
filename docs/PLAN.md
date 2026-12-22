@@ -107,7 +107,7 @@ flowchart LR
 |---|---|---|---|
 | `order-service` | `order.created.v1`, `order.confirmed.v1`, `order.cancelled.v1` | todos los `inventory.*` y `payment.*` (para agregar estado) | `orders`, `order_line`, `order_event_log`, `outbox_event`, `processed_message`, `idempotency_key` |
 | `inventory-service` | `inventory.reserved.v1`, `inventory.reservation_failed.v1`, `inventory.released.v1` | `order.created.v1`, `payment.failed.v1` | `stock_item`, `stock_reservation`, `outbox_event`, `processed_message` |
-| `payment-service` | `payment.succeeded.v1`, `payment.failed.v1` | `inventory.reserved.v1` | `payment`, `outbox_event`, `processed_message` |
+| `payment-service` | `payment.succeeded.v1`, `payment.failed.v1`, `payment.refunded.v1` | `inventory.reserved.v1`, `order.timed_out.v1` | `payment`, `refund`, `timed_out_order`, `outbox_event`, `processed_message` |
 | `notification-service` | — | `order.*` (fan-out: demuestra que agregar consumidores no toca a nadie) | `sent_notification`, `processed_message` |
 
 **Regla de oro:** ningún servicio lee la base de otro. Nunca. Ni un `JOIN`, ni una entidad JPA compartida. `common-events` comparte **solo** DTOs de evento, jamás entidades.
@@ -168,7 +168,7 @@ Exchanges
 
 Colas de trabajo (durables, ack manual, prefetch 10)
   q.inventory.order-created     ← order.created.v1, payment.failed.v1, order.timed_out.v1
-  q.payment.inventory-reserved  ← inventory.reserved.v1
+  q.payment.inventory-reserved  ← inventory.reserved.v1, order.timed_out.v1
   q.order.saga                  ← inventory.#, payment.#
   q.notification.order          ← order.#
 
@@ -229,9 +229,10 @@ Dead letters (sin consumidor: se acumulan y se ven en métricas)
 | `inventory.released.v1` | inventory | `orderId`, `reservationId`, `reason` (el del `payment.failed.v1` que la provocó, ADR-015) |
 | `payment.succeeded.v1` | payment | `orderId`, `paymentId`, `amount`, `authorizationCode` |
 | `payment.failed.v1` | payment | `orderId`, `reason` (`CARD_DECLINED` / `INSUFFICIENT_FUNDS` / `GATEWAY_TIMEOUT`), `retriable` |
+| `payment.refunded.v1` | payment | `orderId`, `paymentId`, `refundId`, `amount`, `reason` (`SAGA_TIMEOUT`). Se devolvió el cobro de una orden vencida (ADR-017) |
 | `order.confirmed.v1` | order | `orderId`, `confirmedAt` |
 | `order.cancelled.v1` | order | `orderId`, `reason`, `cancelledAt` |
-| `order.timed_out.v1` | order | `orderId`, `timedOutAt`. La saga venció; inventario devuelve lo apartado o deja una lápida (ADR-016) |
+| `order.timed_out.v1` | order | `orderId`, `timedOutAt`. La saga venció; inventario devuelve lo apartado o deja una lápida (ADR-016), y payment devuelve el cobro o deja la suya (ADR-017) |
 
 ### 3.3 Versionado y compatibilidad (ADR-008)
 
@@ -533,7 +534,14 @@ Más `POST /api/v1/admin/simulator` para cambiar el modo en caliente durante el 
     - el cobro se salva en el tercer o cuarto escalón de retry (con 2 min, el umbral es menor que la escalera de 12 min 35 s);
     - la orden vence en `PENDING` porque inventario estaba caído o `order.created.v1` no salía del outbox. Los dos eventos llegan a inventario en orden, así que la lápida no actúa: se reserva, se cobra y luego se devuelve el stock.
 
-    El cobro llega tarde y se ignora (ADR-011), y no hay reembolso. Queda para la tarea 3.7b.
+    El cobro llega tarde y se ignora (ADR-011), y no hay reembolso. Queda para la tarea 3.7b. *(Resuelto en la 3.7b con el reembolso y la lápida de payment, ADR-017.)*
+- **Cómo quedó en la 3.7b (ADR-017).**
+  - **El evento.** `q.payment.inventory-reserved` se enlaza también a `order.timed_out.v1`. El consumidor sigue siendo `payment.inventory-reserved`, como en inventario.
+  - **El cerrojo.** El cobro y el vencimiento empiezan con `pg_advisory_xact_lock` sobre una clave derivada del `orderId`, dentro de la transacción del `IdempotentHandler`. El segundo en llegar espera al primero y lee lo que comiteó. Así, si la lápida gana, el cobro no llega a llamar al gateway. Un choque en un `UNIQUE`, como en inventario, llegaría tarde: el gateway ya habría cobrado.
+  - **El vencimiento.** Deja la lápida en `timed_out_order`, haya cobro o no. Con un cobro `SUCCEEDED` sin devolver, llama a `gateway.refund()`, guarda la fila en `refund` (`UNIQUE (payment_id)`) y escribe `payment.refunded.v1(reason SAGA_TIMEOUT)` en el outbox. Con el cobro `FAILED`, inexistente o ya devuelto, hace ack sin evento.
+  - **El cobro.** Con lápida, hace ack sin llamar al gateway y sin evento.
+  - **El gateway.** `refund()` pasa por el mismo circuit breaker que el cobro. Con el circuito abierto es transitorio, y si los escalones se agotan el vencimiento acaba en la DLQ. El simulador siempre devuelve el dinero.
+  - **Lo que no cambia.** `payment` y `Payment` siguen inmutables: la devolución es otro hecho, con su propio id. `order-service` recibe `payment.refunded.v1` por `payment.#` y lo descarta con ack, así que el timeline no muestra la devolución.
 
 ---
 
@@ -577,7 +585,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..016.md
+    ├── adr/ADR-000..017.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -633,7 +641,7 @@ Estos cinco no se recortan nunca. Cada uno se enlaza desde el README:
 | Postgres caído durante la publicación | `pgContainer.stop()` … `start()` | los eventos siguen pendientes, nada se pierde |
 | Mensaje duplicado a mano | publicar el mismo `id` N veces | 1 efecto |
 | Mensaje envenenado (JSON roto) | publicar payload inválido | va a DLQ **al primer intento**, no reintenta 4 veces |
-| Saga estancada | matar `payment-service` | el timeout compensa y cancela la orden. Al volver, `payment-service` cobra la orden ya cancelada, hasta que exista el reembolso de la 3.7b (ADR-016) |
+| Saga estancada | matar `payment-service` | el timeout compensa y cancela la orden. Al volver, `payment-service` no deja la orden cobrada: o no la cobra o devuelve el cobro con `payment.refunded.v1` (ADR-017) |
 
 Se ejecutan en un job separado de CI (`chaos`) porque son lentos. Van con tag JUnit `@Tag("chaos")`.
 
@@ -824,7 +832,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | 3.5 | Circuit breaker Resilience4j sobre el gateway + métrica de estado | 1.5 | — |
 | 3.6 | Compensación: `payment.failed` → liberar stock → `order.cancelled`, idempotente | 2.5 | RF-09 |
 | 3.7 | Timeout de saga con job programado (+ ShedLock) | 1.5 | RF-11 |
-| 3.7b | *Propuesta (ADR-016).* Que una orden vencida no quede cobrada: `payment-service` consume `order.timed_out.v1`. Si ya cobró, reembolsa y emite `payment.refunded.v1`. Si todavía no, deja una lápida para no cobrar el `inventory.reserved.v1` que llegue después. Hoy una orden cancelada por timeout puede quedar cobrada | 2.5 | RF-09, RF-11 |
+| 3.7b | Que una orden vencida no quede cobrada: `payment-service` consume `order.timed_out.v1`. Si ya cobró, reembolsa y emite `payment.refunded.v1`. Si todavía no, deja una lápida para no cobrar el `inventory.reserved.v1` que llegue después. Cobro y vencimiento se serializan con un cerrojo consultivo por orden (ADR-017) | 2.5 | RF-09, RF-11 |
 | 3.8 | Suite de caos (§7.3), tag `chaos`, job de CI | 3 | RNF-01, RNF-04 |
 | 3.9 | `ADR-004` coreografía vs orquestación · `ADR-005` topología de retry | 1 | — |
 
@@ -864,9 +872,9 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-06 | S1/S2 | `IdempotencyKeyIT` + `DuplicateDeliveryIT` |
 | RF-07 | S3 | `RetryTierIT` |
 | RF-08 | S3 | `RetryAndDlqIT` (payment-service) + `DeadLetterIT` (common-messaging) |
-| RF-09 | S3 | `CompensationIT` (e2e-tests) + `StockReleaseIT` (inventory-service) |
+| RF-09 | S3 | `CompensationIT` (e2e-tests) + `StockReleaseIT` (inventory-service) + `RefundOnTimeoutIT` (payment-service) |
 | RF-10 | S3 | `DlqAdminIT` (order-service) + `DeadLetterReplayerTest` (common-messaging) |
-| RF-11 | S3 | `SagaTimeoutIT` (order-service) + `StockReleaseIT` (inventory-service). Se llamaba `SagaTimeoutTest`; es un test de integración y sigue la convención `*IT` |
+| RF-11 | S3 | `SagaTimeoutIT` (order-service) + `StockReleaseIT` (inventory-service) + `RefundOnTimeoutIT` (payment-service). Se llamaba `SagaTimeoutTest`; es un test de integración y sigue la convención `*IT` |
 | RF-12 | S2 | `OrderTimelineIT` |
 | RF-13 | S4 | `NotificationIT` (MailHog) |
 | RNF-01 | S1/S3 | `OutboxAtomicityIT` + caos |

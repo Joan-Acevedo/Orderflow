@@ -12,8 +12,10 @@ import org.junit.jupiter.api.Test;
 
 import com.orderflow.payment.application.ChargeRequest;
 import com.orderflow.payment.application.PaymentGateway;
+import com.orderflow.payment.application.RefundRequest;
 import com.orderflow.payment.domain.FailureReason;
 import com.orderflow.payment.domain.GatewayOutcome;
+import com.orderflow.payment.domain.RefundOutcome;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -29,6 +31,9 @@ class CircuitBreakingPaymentGatewayTest {
 
     private static final ChargeRequest PETICION = new ChargeRequest(UUID.randomUUID(), new BigDecimal("31.00"), "EUR");
 
+    private static final RefundRequest DEVOLUCION =
+            new RefundRequest(UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("31.00"), "EUR");
+
     /** Gateway de mentira que responde lo que se le diga y cuenta cuántas veces lo llamaron. */
     private static final class GatewayFalso implements PaymentGateway {
 
@@ -43,6 +48,12 @@ class CircuitBreakingPaymentGatewayTest {
         public GatewayOutcome charge(ChargeRequest request) {
             llamadas++;
             return respuesta.get();
+        }
+
+        @Override
+        public RefundOutcome refund(RefundRequest request) {
+            llamadas++;
+            return new RefundOutcome.Refunded("RFND-1");
         }
     }
 
@@ -118,5 +129,33 @@ class CircuitBreakingPaymentGatewayTest {
         // la excepción no se traduce: la clasifica el consumidor (ADR-010), no el decorador
         assertThatThrownBy(() -> conCircuito.charge(PETICION)).isSameAs(caida);
         assertThat(circuito.getMetrics().getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void refund_conElCircuitoAbierto_devuelveNotAttemptedSinLlamarAlGateway() {
+        CircuitBreaker circuito = circuito();
+        GatewayFalso gateway = new GatewayFalso(() -> new GatewayOutcome.Authorized("AUTH-1"));
+        CircuitBreakingPaymentGateway conCircuito = new CircuitBreakingPaymentGateway(gateway, circuito);
+        circuito.transitionToOpenState();
+
+        RefundOutcome desenlace = conCircuito.refund(DEVOLUCION);
+
+        // el mismo proveedor: si está caído para cobrar, lo está para devolver (ADR-017)
+        assertThat(desenlace).isInstanceOf(RefundOutcome.NotAttempted.class);
+        assertThat(gateway.llamadas).isZero();
+        assertThat(circuito.getMetrics().getNumberOfNotPermittedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void refund_conElCircuitoCerrado_pasaElDesenlaceYCuentaComoLlamadaSana() {
+        CircuitBreaker circuito = circuito();
+        GatewayFalso gateway = new GatewayFalso(() -> new GatewayOutcome.Authorized("AUTH-1"));
+        CircuitBreakingPaymentGateway conCircuito = new CircuitBreakingPaymentGateway(gateway, circuito);
+
+        RefundOutcome desenlace = conCircuito.refund(DEVOLUCION);
+
+        assertThat(desenlace).isEqualTo(new RefundOutcome.Refunded("RFND-1"));
+        assertThat(gateway.llamadas).isEqualTo(1);
+        assertThat(circuito.getMetrics().getNumberOfSuccessfulCalls()).isEqualTo(1);
     }
 }

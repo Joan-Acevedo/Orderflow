@@ -8,8 +8,10 @@ import org.slf4j.LoggerFactory;
 
 import com.orderflow.payment.application.ChargeRequest;
 import com.orderflow.payment.application.PaymentGateway;
+import com.orderflow.payment.application.RefundRequest;
 import com.orderflow.payment.domain.FailureReason;
 import com.orderflow.payment.domain.GatewayOutcome;
+import com.orderflow.payment.domain.RefundOutcome;
 import com.orderflow.payment.infrastructure.gateway.PaymentSimulatorProperties.Outcome;
 
 /**
@@ -50,6 +52,17 @@ public class SimulatedPaymentGateway implements PaymentGateway {
         };
     }
 
+    /**
+     * Siempre devuelve el dinero, con la misma latencia que un cobro (ADR-017). Las reglas por
+     * importe no aplican: deciden cómo responde el gateway a un cobro, y aquí ya hubo uno autorizado.
+     */
+    @Override
+    public RefundOutcome refund(RefundRequest request) {
+        simularLatencia();
+        log.debug("simulador: devolución del cobro {} de la orden {}", request.paymentId(), request.orderId());
+        return new RefundOutcome.Refunded("RFND-" + sufijoAleatorio());
+    }
+
     private void simularLatencia() {
         long millis = properties.latency().toMillis();
         if (millis <= 0) {
@@ -58,13 +71,17 @@ public class SimulatedPaymentGateway implements PaymentGateway {
         try {
             Thread.sleep(millis);
         } catch (InterruptedException e) {
-            // apagando el contenedor de listeners: se restaura la marca y se aborta el cobro
+            // apagando el contenedor de listeners: se restaura la marca y se aborta la llamada
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Cobro interrumpido durante la latencia simulada", e);
+            throw new IllegalStateException("Llamada al gateway interrumpida durante la latencia simulada", e);
         }
     }
 
     private static String codigoDeAutorizacion() {
-        return "AUTH-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        return "AUTH-" + sufijoAleatorio();
+    }
+
+    private static String sufijoAleatorio() {
+        return UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
     }
 }
