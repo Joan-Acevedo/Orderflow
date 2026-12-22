@@ -105,8 +105,8 @@ flowchart LR
 
 | Servicio | Publica | Consume | Estado propio |
 |---|---|---|---|
-| `order-service` | `order.created.v1`, `order.confirmed.v1`, `order.cancelled.v1` | todos los `inventory.*` y `payment.*` (para agregar estado) | `orders`, `order_line`, `order_event_log`, `outbox_event`, `processed_message`, `idempotency_key` |
-| `inventory-service` | `inventory.reserved.v1`, `inventory.reservation_failed.v1`, `inventory.released.v1` | `order.created.v1`, `payment.failed.v1` | `stock_item`, `stock_reservation`, `outbox_event`, `processed_message` |
+| `order-service` | `order.created.v1`, `order.confirmed.v1`, `order.cancelled.v1`, `order.timed_out.v1` | todos los `inventory.*` y `payment.*` (para agregar estado) | `orders`, `order_line`, `order_event_log`, `outbox_event`, `processed_message`, `idempotency_key` |
+| `inventory-service` | `inventory.reserved.v1`, `inventory.reservation_failed.v1`, `inventory.released.v1` | `order.created.v1`, `payment.failed.v1`, `order.timed_out.v1` | `stock_item`, `stock_reservation`, `outbox_event`, `processed_message` |
 | `payment-service` | `payment.succeeded.v1`, `payment.failed.v1`, `payment.refunded.v1` | `inventory.reserved.v1`, `order.timed_out.v1` | `payment`, `refund`, `timed_out_order`, `outbox_event`, `processed_message` |
 | `notification-service` | — | `order.*` (fan-out: demuestra que agregar consumidores no toca a nadie) | `sent_notification`, `processed_message` |
 
@@ -157,6 +157,8 @@ sequenceDiagram
 
 **Coreografía, no orquestación** (ADR-004). Razón: 3 pasos, un solo camino de compensación, y el objetivo es mostrar acoplamiento por eventos. Se documenta el punto de inflexión: **a partir de ~5 pasos o con ramas condicionales la coreografía se vuelve ilegible** y conviene un orquestador (`order-service` como saga manager, o Temporal).
 
+**Cómo quedó en la 3.9 (ADR-004).** `order-service` es el agregador de estado, no un orquestador: consume de vuelta los eventos y publica solo hechos de la orden, también `order.timed_out.v1`. Ningún evento nombra a su destinatario ni pide una acción. La segunda razón ya no se cumple: desde la 3.7 hay dos caminos de compensación. El ADR apunta lo que la coreografía costó en el Sprint 3 (el importe que reenvía inventario, ADR-009; los eventos adelantados, ADR-011; la compensación del timeout repartida en tres servicios, ADR-016 y ADR-017) y cuándo revisarla: al cuarto paso hacia delante, con la primera rama de negocio, o cuando la orden tenga que esperar a que payment termine de compensar.
+
 ### 2.5 Topología de RabbitMQ (declarada en código, nunca a mano en la UI)
 
 ```
@@ -184,13 +186,13 @@ Dead letters (sin consumidor: se acumulan y se ven en métricas)
                          replay → orderflow.retry-return con rk=q.<cola> (ADR-013)
 ```
 
-**Por qué un escalón = una cola, y no TTL por mensaje en una sola cola** (ADR-005): RabbitMQ solo expira mensajes cuando llegan a la **cabeza** de la cola. Con TTL por mensaje en una cola única, un mensaje con TTL de 10 min bloquea detrás de sí a uno de 5 s (*head-of-line blocking*). Con una cola por escalón, cada cola tiene TTL uniforme y el problema desaparece. Alternativa descartada: plugin `rabbitmq_delayed_message_exchange` (dependencia de plugin y se pierde la visibilidad por escalón en las métricas).
+**Por qué un escalón = una cola, y no TTL por mensaje en una sola cola** (ADR-005): RabbitMQ solo expira mensajes cuando llegan a la **cabeza** de la cola. Con TTL por mensaje en una cola única, un mensaje con TTL de 10 min bloquea detrás de sí a uno de 5 s (*head-of-line blocking*). Con una cola por escalón, cada cola tiene TTL uniforme y el problema desaparece. Alternativa descartada: plugin `rabbitmq_delayed_message_exchange` (dependencia de plugin y se pierde la visibilidad por escalón en las métricas). Desde septiembre de 2026 el plugin está archivado y depende de Mnesia, que ya no existe en RabbitMQ 4.3. El *delayed retry* nativo de las quorum queues (4.3) se evaluó en ADR-005. Se descarta porque exige migrar a quorum, su backoff es lineal y se activa con `requeue`, que prohíbe el invariante 3.
 
-**Nota honesta sobre el jitter:** con escalones fijos el backoff queda *cuantizado* y no hay jitter real. Se documenta como decisión consciente: los mensajes entran a cada escalón en instantes distintos, así que ya se dispersan; y la defensa contra la estampida hacia el gateway de pagos es el **circuit breaker**, no el jitter. Si hiciera falta jitter estricto, la vía es el plugin de delayed message.
+**Nota honesta sobre el jitter:** con escalones fijos el backoff queda *cuantizado* y no hay jitter real. Se documenta como decisión consciente: los mensajes entran a cada escalón en instantes distintos, así que ya se dispersan; y la defensa contra la estampida hacia el gateway de pagos es el **circuit breaker**, no el jitter. Si hiciera falta jitter estricto, la vía ya no es el plugin de delayed message (archivado, ADR-005): habría que evaluar el retraso de entrega que traen las quorum queues desde la 4.4.
 
 **Los tiempos son configuración** (`orderflow.retry.tiers`; por defecto, los cuatro de arriba) y el nombre de cada cola sale de su TTL. Los argumentos de una cola durable no se pueden cambiar, así que otro TTL tiene que ser otra cola. Al cambiarlos, las colas viejas se vacían solas pero hay que borrarlas a mano. Los tests usan 100–400 ms con el perfil `it`.
 
-**Tipo de cola:** clásicas durables. Las *quorum queues* son la opción moderna, pero **no soportan TTL por mensaje** y su semántica de dead-lettering tiene matices; con el diseño de TTL por cola encajarían, así que se menciona en el ADR como evolución posible en lugar de complicar el sprint 3.
+**Tipo de cola:** clásicas durables. Las *quorum queues* son la opción moderna y su semántica de dead-lettering tiene matices; con el diseño de TTL por cola encajarían, así que se menciona en el ADR como evolución posible en lugar de complicar el sprint 3. *(Corregido en la 3.9, ADR-005: aquí decía que no soportan TTL por mensaje, y lo soportan desde RabbitMQ 3.10.)*
 
 ---
 

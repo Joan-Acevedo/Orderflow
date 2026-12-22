@@ -83,7 +83,8 @@ ella el outbox— desaparece.
   reutilizar este diseño tal cual en un sistema de alto volumen.
 - **Las quorum queues quedan fuera.** Son la opción moderna y más segura ante fallos de nodo, pero
   no soportan TTL por mensaje; el diseño de un escalón = una cola (ADR-005) sí encajaría con ellas,
-  así que queda como evolución posible y no como algo cerrado.
+  así que queda como evolución posible y no como algo cerrado. *(Corregido en ADR-005: las quorum
+  queues soportan TTL por mensaje desde RabbitMQ 3.10. La evolución sigue abierta.)*
 
 ## Cuándo revisitar esta decisión
 
