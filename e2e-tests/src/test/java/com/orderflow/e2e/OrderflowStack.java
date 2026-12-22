@@ -72,9 +72,12 @@ import io.micrometer.core.instrument.MeterRegistry;
  *       version 1". Se le da la ruta del módulo, no el classpath.
  * </ul>
  *
- * Son las dos únicas diferencias con la configuración real, y ambas existen para restaurar una
- * separación que fuera del test ya está dada. El interceptor de la suite de caos no cuenta como
- * tercera: mientras ningún test lo arme, deja pasar cada llamada tal cual. Lo que NO cubre este
+ * Esas dos existen para restaurar una separación que fuera del test ya está dada. Hay una tercera
+ * diferencia, la de la traza (ADR-019): el envío OTLP a Jaeger se apaga y cada contexto exporta sus
+ * spans a {@link TrazasEnMemoria}. Sin eso, la suite dependería de que hubiera un Jaeger escuchando, o
+ * llenaría de errores de exportación el log del CI. El muestreo se fija al 100 % por lo mismo: el
+ * resultado no puede depender de una variable de entorno. El interceptor de la suite de caos no cuenta como
+ * diferencia: mientras ningún test lo arme, deja pasar cada llamada tal cual. Lo que NO cubre este
  * enfoque es el empaquetado: que las imágenes arranquen con su {@code docker-compose} lo verifica
  * la demo de la tarea 4.6.
  *
@@ -98,6 +101,9 @@ public final class OrderflowStack {
     private static OrderflowStack instancia;
 
     private final CaidaAntesDelAck caidaAntesDelAck = new CaidaAntesDelAck();
+    /** Una para los tres contextos, y sobrevive al reinicio de payment-service */
+    private final TrazasEnMemoria trazas = new TrazasEnMemoria();
+
     private final ConfigurableApplicationContext order;
     private final ConfigurableApplicationContext inventory;
     /** El único que se reemplaza: la saga estancada lo apaga y lo vuelve a levantar. */
@@ -191,6 +197,11 @@ public final class OrderflowStack {
         return payment.getBean(MeterRegistry.class);
     }
 
+    /** Los spans que han exportado los servicios desde que arrancó la pila (ADR-019). */
+    TrazasEnMemoria trazas() {
+        return trazas;
+    }
+
     // ---------- lo que rompe la suite de caos ----------
 
     CaidaAntesDelAck caidaAntesDelAck() {
@@ -254,7 +265,11 @@ public final class OrderflowStack {
                 .bannerMode(Banner.Mode.OFF)
                 // Antes del refresh, para que envuelva el dispatcher antes de que se inyecte en los
                 // listeners. Desarmado no cambia nada (ADR-018).
-                .initializers(contexto -> contexto.getBeanFactory().addBeanPostProcessor(caidaAntesDelAck))
+                .initializers(contexto -> {
+                    contexto.getBeanFactory().addBeanPostProcessor(caidaAntesDelAck);
+                    // Boot cuelga del procesador de spans todos los SpanExporter del contexto (ADR-019)
+                    contexto.getBeanFactory().registerSingleton("trazasEnMemoria", trazas);
+                })
                 // La configuración real del servicio, como propiedades por defecto: es la
                 // precedencia más baja, así que los argumentos de abajo la sobrescriben.
                 .properties(leerYaml(recursos.resolve("application.yml")))
@@ -275,7 +290,13 @@ public final class OrderflowStack {
                         "--spring.rabbitmq.password=" + SharedContainers.RABBITMQ.getAdminPassword(),
                         // Puerto efímero: la suite no puede chocar con un servicio que el
                         // desarrollador tenga levantado en el 8181.
-                        "--server.port=0");
+                        "--server.port=0",
+                        // Los spans van a TrazasEnMemoria, no al Jaeger del application.yml: en el CI no
+                        // hay nadie escuchando en el 4318 (ADR-019)
+                        "--management.otlp.tracing.export.enabled=false",
+                        // Fijo y no heredado de ORDERFLOW_TRACING_SAMPLING: hasta la 4.2 cada envío del outbox
+                        // es una raíz muestreada aparte, y con p < 1 TracePropagationIT pasaría a ratos
+                        "--management.tracing.sampling.probability=1.0");
     }
 
     /**

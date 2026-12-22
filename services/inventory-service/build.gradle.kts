@@ -17,6 +17,16 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    // Trazado distribuido (tarea 4.1, ADR-019): Micrometer Tracing sobre OpenTelemetry, exportado
+    // por OTLP a Jaeger. Solo en ejecución: ninguna clase del servicio usa la API de trazas; los
+    // spans los abre Spring AMQP.
+    runtimeOnly("io.micrometer:micrometer-tracing-bridge-otel")
+    // El exportador manda por HTTP con el cliente del JDK, no con OkHttp: OkHttp está escrito en
+    // Kotlin y traería kotlin-stdlib, que activa las rutas de Kotlin de Spring (KotlinDetector).
+    runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp") {
+        exclude(group = "io.opentelemetry", module = "opentelemetry-exporter-sender-okhttp")
+    }
+    runtimeOnly("io.opentelemetry:opentelemetry-exporter-sender-jdk")
     implementation("org.flywaydb:flyway-core")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")

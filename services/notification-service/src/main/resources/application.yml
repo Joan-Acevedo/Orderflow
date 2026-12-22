@@ -1,0 +1,18 @@
+# Configuración local por defecto. El consumidor de order.* y su bloque de RabbitMQ (con
+# observation-enabled en el template y en el listener, como los otros tres) llegan con la tarea 4.4.
+spring:
+  application:
+    # Es el service.name de sus spans en Jaeger
+    name: notification-service
+
+# Traza distribuida (tarea 4.1, ADR-019): Micrometer Tracing → OTLP → Jaeger del compose.
+management:
+  tracing:
+    sampling:
+      # Boot muestrea el 10 % por defecto y la saga de una orden saldría a trozos. Fuera de la
+      # demo se baja: el flag de muestreo viaja en el traceparent y los consumidores lo respetan.
+      probability: ${ORDERFLOW_TRACING_SAMPLING:1.0}
+  otlp:
+    tracing:
+      # OTLP por HTTP: el exportador usa el cliente del JDK, que no habla gRPC (ADR-019)
+      endpoint: ${ORDERFLOW_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}

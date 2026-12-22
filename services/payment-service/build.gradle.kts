@@ -22,6 +22,16 @@ dependencies {
     // resilience4j-core declara kotlin-stdlib pero ninguna de sus clases lo usa; con él en el
     // classpath Spring activaría sus rutas de Kotlin (KotlinDetector) en un servicio sin Kotlin.
     implementation(libs.resilience4j.spring.boot3) { exclude(group = "org.jetbrains.kotlin") }
+    // Trazado distribuido (tarea 4.1, ADR-019): Micrometer Tracing sobre OpenTelemetry, exportado
+    // por OTLP a Jaeger. Solo en ejecución: ninguna clase del servicio usa la API de trazas; los
+    // spans los abre Spring AMQP.
+    runtimeOnly("io.micrometer:micrometer-tracing-bridge-otel")
+    // El exportador manda por HTTP con el cliente del JDK, no con OkHttp: OkHttp está escrito en
+    // Kotlin y traería de vuelta el kotlin-stdlib que se excluye arriba.
+    runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp") {
+        exclude(group = "io.opentelemetry", module = "opentelemetry-exporter-sender-okhttp")
+    }
+    runtimeOnly("io.opentelemetry:opentelemetry-exporter-sender-jdk")
     implementation("org.flywaydb:flyway-core")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")

@@ -17,6 +17,9 @@ dependencies {
     // La suite de caos lee los contadores de cada servicio (duplicados, fallos, reintentos).
     // common-messaging lo usa como `implementation`, así que no llega al classpath de compilación.
     testImplementation("io.micrometer:micrometer-core")
+    // La pila guarda en memoria los spans de los tres servicios (ADR-019). Los servicios traen el SDK
+    // solo en ejecución, así que el `SpanExporter` y el `SpanData` se declaran aquí para compilar.
+    testImplementation("io.opentelemetry:opentelemetry-sdk-trace")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     // El test habla con order-service por HTTP de verdad. spring-web llega al classpath de

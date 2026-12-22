@@ -27,6 +27,10 @@ spring:
     # El OutboxPublisher exige confirms: sin ellos no hay evidencia de que el broker
     # recibió el evento y la fila se marcaría publicada a ciegas.
     publisher-confirm-type: simple
+    # Traza distribuida (tarea 4.1, ADR-019). Al publicar, Spring AMQP abre un span y escribe su
+    # contexto W3C en el header `traceparent` del mensaje; el listener de abajo lo lee.
+    template:
+      observation-enabled: true
     listener:
       simple:
         # Invariante 3. El ack se hace cuando la transacción ya comiteó, nunca antes.
@@ -37,6 +41,20 @@ spring:
         # Un reject NO vuelve a la cola: con una excepción persistente sería un bucle
         # infinito a máxima velocidad. Sale al DLX declarado en los argumentos de la cola.
         default-requeue-rejected: false
+        # El span de consumo nace como hijo del que trae el header `traceparent` (ADR-019)
+        observation-enabled: true
+
+# Traza distribuida (tarea 4.1, ADR-019): Micrometer Tracing → OTLP → Jaeger del compose.
+management:
+  tracing:
+    sampling:
+      # Boot muestrea el 10 % por defecto y la saga de una orden saldría a trozos. Fuera de la
+      # demo se baja: el flag de muestreo viaja en el traceparent y los consumidores lo respetan.
+      probability: ${ORDERFLOW_TRACING_SAMPLING:1.0}
+  otlp:
+    tracing:
+      # OTLP por HTTP: el exportador usa el cliente del JDK, que no habla gRPC (ADR-019)
+      endpoint: ${ORDERFLOW_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
 
 orderflow:
   outbox:

@@ -15,6 +15,16 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    // Trazado distribuido (tarea 4.1, ADR-019): Micrometer Tracing sobre OpenTelemetry, exportado
+    // por OTLP a Jaeger. Solo en ejecución: ninguna clase del servicio usa la API de trazas; los
+    // spans los abren Spring MVC y Spring AMQP.
+    runtimeOnly("io.micrometer:micrometer-tracing-bridge-otel")
+    // El exportador manda por HTTP con el cliente del JDK, no con OkHttp: OkHttp está escrito en
+    // Kotlin y traería kotlin-stdlib, que activa las rutas de Kotlin de Spring (KotlinDetector).
+    runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp") {
+        exclude(group = "io.opentelemetry", module = "opentelemetry-exporter-sender-okhttp")
+    }
+    runtimeOnly("io.opentelemetry:opentelemetry-exporter-sender-jdk")
     // Un solo barrido del timeout de saga a la vez aunque haya réplicas (ADR-016)
     implementation(libs.shedlock.spring)
     implementation(libs.shedlock.provider.jdbc.template)
