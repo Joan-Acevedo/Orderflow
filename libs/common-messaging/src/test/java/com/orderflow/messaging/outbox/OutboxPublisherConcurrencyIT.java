@@ -120,7 +120,8 @@ class OutboxPublisherConcurrencyIT extends AbstractIntegrationTest {
                 jdbc,
                 tx,
                 rabbit,
-                new OutboxProperties(null, EXCHANGE, batchSize, Duration.ofSeconds(5), Duration.ofMinutes(5)));
+                new OutboxProperties(null, EXCHANGE, batchSize, Duration.ofSeconds(5), Duration.ofMinutes(5)),
+                OutboxTracing.NOOP);
     }
 
     private EventEnvelope<OrderCreatedV1> unEvento() {

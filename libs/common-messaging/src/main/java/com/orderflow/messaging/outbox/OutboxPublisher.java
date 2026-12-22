@@ -21,6 +21,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.orderflow.events.EventJson;
 import com.rabbitmq.client.Channel;
 
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+
 /**
  * Drena outbox_event hacia el exchange de negocio (docs/PLAN.md §5.1).
  *
@@ -28,6 +31,10 @@ import com.rabbitmq.client.Channel;
  * una bloquea su lote y las filas bloqueadas se saltan. La fila solo se marca publicada tras
  * el publisher confirm; si el confirm no llega, queda pendiente y se reintenta → puede haber
  * duplicados. Eso es at-least-once deliberado: los absorbe la idempotencia del consumidor.
+ *
+ * <p>Cada fila se publica dentro de un span propio, hijo del contexto que se guardó con ella
+ * (ADR-020). Cubre el envío y el confirm, y el span de envío de Spring AMQP cuelga de él: la
+ * traza del POST sigue a través del outbox.
  */
 public class OutboxPublisher {
 
@@ -50,13 +57,19 @@ public class OutboxPublisher {
     private final TransactionTemplate tx;
     private final RabbitTemplate rabbit;
     private final OutboxProperties properties;
+    private final OutboxTracing tracing;
 
     public OutboxPublisher(
-            JdbcTemplate jdbc, TransactionTemplate tx, RabbitTemplate rabbit, OutboxProperties properties) {
+            JdbcTemplate jdbc,
+            TransactionTemplate tx,
+            RabbitTemplate rabbit,
+            OutboxProperties properties,
+            OutboxTracing tracing) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.rabbit = rabbit;
         this.properties = properties;
+        this.tracing = tracing;
     }
 
     /**
@@ -92,28 +105,42 @@ public class OutboxPublisher {
         return published != null ? published : 0;
     }
 
+    @SuppressWarnings("try") // el scope no se lee: abrirlo y cerrarlo es lo que activa el span
     private boolean publishConfirmed(PendingEvent event) {
-        try {
-            Boolean confirmed = rabbit.invoke(ops -> {
-                // El confirm se espera en el canal REAL por el que sale el mensaje. El que da
-                // Spring es un proxy: si el canal se cierra tras el envío (exchange inexistente,
-                // conexión caída), abre otro sin avisar, y un canal nuevo sin nada pendiente
-                // responde "todo confirmado". El evento se marcaría publicado y se perdería.
-                Channel canal = ops.execute(proxy -> ((ChannelProxy) proxy).getTargetChannel());
-                // el type CloudEvents ES la routing key
-                ops.send(properties.exchange(), event.eventType(), toMessage(event));
-                return ops.execute(proxy ->
-                        canal.waitForConfirms(properties.confirmTimeout().toMillis()));
-            });
-            if (Boolean.TRUE.equals(confirmed)) {
-                return true;
+        Span span = tracing.startPublishSpan(event.id(), event.eventType(), event.attempts() + 1, event.headers());
+        // Activo durante el envío: Spring AMQP cuelga de él su span de envío. Y el WARN de un fallo
+        // sale en el log con el traceId de la orden.
+        try (Tracer.SpanInScope activo = tracing.activate(span)) {
+            try {
+                if (sendAndWaitForConfirm(event)) {
+                    return true;
+                }
+                String error = "publisher confirm no recibido en " + properties.confirmTimeout();
+                span.error(new IllegalStateException(error));
+                markFailure(event, error);
+            } catch (RuntimeException e) {
+                span.error(e);
+                markFailure(event, e.toString());
             }
-            markFailure(event, "publisher confirm no recibido en " + properties.confirmTimeout());
             return false;
-        } catch (RuntimeException e) {
-            markFailure(event, e.toString());
-            return false;
+        } finally {
+            span.end();
         }
+    }
+
+    private boolean sendAndWaitForConfirm(PendingEvent event) {
+        Boolean confirmed = rabbit.invoke(ops -> {
+            // El confirm se espera en el canal REAL por el que sale el mensaje. El que da
+            // Spring es un proxy: si el canal se cierra tras el envío (exchange inexistente,
+            // conexión caída), abre otro sin avisar, y un canal nuevo sin nada pendiente
+            // responde "todo confirmado". El evento se marcaría publicado y se perdería.
+            Channel canal = ops.execute(proxy -> ((ChannelProxy) proxy).getTargetChannel());
+            // el type CloudEvents ES la routing key
+            ops.send(properties.exchange(), event.eventType(), toMessage(event));
+            return ops.execute(
+                    proxy -> canal.waitForConfirms(properties.confirmTimeout().toMillis()));
+        });
+        return Boolean.TRUE.equals(confirmed);
     }
 
     private Message toMessage(PendingEvent event) {
@@ -125,7 +152,9 @@ public class OutboxPublisher {
         props.setMessageId(event.headers().get("message_id"));
         props.setType(event.eventType());
         event.headers().forEach((k, v) -> {
-            if (!"message_id".equals(k)) {
+            // El contexto guardado ya es el padre del span de publicación. El traceparent del
+            // mensaje lo escribe Spring AMQP con el del span de envío (ADR-019, ADR-020).
+            if (!"message_id".equals(k) && !tracing.isPropagationField(k)) {
                 props.setHeader(k, v);
             }
         });

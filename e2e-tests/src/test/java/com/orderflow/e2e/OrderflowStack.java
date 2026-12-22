@@ -294,8 +294,8 @@ public final class OrderflowStack {
                         // Los spans van a TrazasEnMemoria, no al Jaeger del application.yml: en el CI no
                         // hay nadie escuchando en el 4318 (ADR-019)
                         "--management.otlp.tracing.export.enabled=false",
-                        // Fijo y no heredado de ORDERFLOW_TRACING_SAMPLING: hasta la 4.2 cada envío del outbox
-                        // es una raíz muestreada aparte, y con p < 1 TracePropagationIT pasaría a ratos
+                        // Fijo y no heredado de ORDERFLOW_TRACING_SAMPLING: la saga se muestrea entera o no se
+                        // muestrea, según caiga el POST (ADR-020), y con p < 1 TracePropagationIT pasaría a ratos
                         "--management.tracing.sampling.probability=1.0");
     }
 
