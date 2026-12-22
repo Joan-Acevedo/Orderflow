@@ -5,7 +5,9 @@ import org.slf4j.LoggerFactory;
 
 import com.orderflow.payment.application.ChargeRequest;
 import com.orderflow.payment.application.PaymentGateway;
+import com.orderflow.payment.application.RefundRequest;
 import com.orderflow.payment.domain.GatewayOutcome;
+import com.orderflow.payment.domain.RefundOutcome;
 
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -51,6 +53,25 @@ public final class CircuitBreakingPaymentGateway implements PaymentGateway {
                     circuitBreaker.getState(),
                     request.orderId());
             return new GatewayOutcome.NotAttempted();
+        }
+    }
+
+    /**
+     * La devolución pasa por el mismo circuito que el cobro: es el mismo proveedor, y si está caído
+     * para cobrar lo está para devolver (ADR-017).
+     */
+    @Override
+    public RefundOutcome refund(RefundRequest request) {
+        try {
+            return circuitBreaker.executeSupplier(() -> delegate.refund(request));
+        } catch (CallNotPermittedException e) {
+            log.debug(
+                    "circuito {} en {}: no se intenta devolver el cobro {} de la orden {}",
+                    circuitBreaker.getName(),
+                    circuitBreaker.getState(),
+                    request.paymentId(),
+                    request.orderId());
+            return new RefundOutcome.NotAttempted();
         }
     }
 

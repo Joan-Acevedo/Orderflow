@@ -1,5 +1,6 @@
 package com.orderflow.payment.infrastructure.persistence;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Repository;
@@ -20,6 +21,20 @@ public class JpaPaymentRepository implements PaymentRepository {
     @Override
     public boolean existsForOrder(UUID orderId) {
         return jpa.existsByOrderId(orderId);
+    }
+
+    @Override
+    public Optional<Payment> findByOrderId(UUID orderId) {
+        return jpa.findByOrderId(orderId)
+                .map(entity -> Payment.rehydrate(
+                        entity.getId(),
+                        entity.getOrderId(),
+                        entity.getAmount(),
+                        entity.getCurrency(),
+                        entity.getStatus(),
+                        entity.getAuthorizationCode(),
+                        entity.getFailureReason(),
+                        entity.getCreatedAt()));
     }
 
     @Override

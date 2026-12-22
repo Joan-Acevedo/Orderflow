@@ -83,7 +83,10 @@ class RetryAndDlqIT extends AbstractIntegrationTest {
     void estadoLimpio() {
         admin.purgeQueue(COLA);
         admin.purgeQueue(DLQ);
+        // refund antes que payment: lo referencia con una FK (V4, ADR-017)
+        jdbc.update("DELETE FROM refund");
         jdbc.update("DELETE FROM payment");
+        jdbc.update("DELETE FROM timed_out_order");
         jdbc.update("DELETE FROM outbox_event");
         jdbc.update("DELETE FROM processed_message");
         // El circuito del gateway es del contexto, compartido con las demás clases de IT: los fallos

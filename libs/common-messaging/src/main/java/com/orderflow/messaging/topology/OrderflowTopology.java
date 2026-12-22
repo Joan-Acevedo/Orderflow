@@ -105,7 +105,10 @@ public final class OrderflowTopology {
                 "order.created.v1",
                 "payment.failed.v1",
                 "order.timed_out.v1"));
-        all.addAll(workQueue(QUEUE_PAYMENT_INVENTORY_RESERVED, retryTiers, "inventory.reserved.v1"));
+        // cobra con inventory.reserved y, con el timeout de la saga, reembolsa o deja una lápida
+        // (3.7b, ADR-017)
+        all.addAll(
+                workQueue(QUEUE_PAYMENT_INVENTORY_RESERVED, retryTiers, "inventory.reserved.v1", "order.timed_out.v1"));
         // order-service consume de vuelta todo para agregar el estado de la saga
         all.addAll(workQueue(QUEUE_ORDER_SAGA, retryTiers, "inventory.#", "payment.#"));
         // fan-out: añadir consumidores no obliga a tocar a ningún productor

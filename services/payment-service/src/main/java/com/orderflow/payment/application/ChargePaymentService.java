@@ -19,8 +19,9 @@ import com.orderflow.payment.domain.Payment;
 
 /**
  * Cobra la orden cuyo stock quedó reservado y escribe el evento de salida en el outbox, todo en
- * la MISMA transacción (invariante 1). Lo llama el listener a través del
- * {@code IdempotentHandler}, que además mete en esa transacción la marca de deduplicación.
+ * la MISMA transacción (invariante 1). Si la saga de la orden ya venció, no la cobra. Lo llama el
+ * listener a través del {@code IdempotentHandler}, que además mete en esa transacción la marca de
+ * deduplicación.
  *
  * <p>Los dos desenlaces producen evento. Un cobro que falla en silencio deja la orden esperando
  * en INVENTORY_RESERVED hasta el timeout de saga, con el stock apartado sin motivo.
@@ -30,6 +31,11 @@ import com.orderflow.payment.domain.Payment;
  * lanza, la transacción se revierte con su marca de deduplicación y el mensaje pasa por los
  * escalones de retry. Si los agota acaba en la DLQ, y la orden sí se queda esperando hasta el
  * timeout de saga (tarea 3.7).
+ *
+ * <p>Una orden vencida no se cobra (ADR-017). El cobro empieza tomando el cerrojo de la orden, el
+ * mismo que el vencimiento ({@link OrderLock}), y si encuentra la lápida hace ack sin llamar al
+ * gateway. El cerrojo pone en fila también dos cobros de la misma orden que lleguen a la vez con
+ * distinto {@code message_id}.
  *
  * <p><b>Límite honesto:</b> la llamada al gateway ocurre <i>dentro</i> de la transacción de base
  * de datos. Con el simulador —que es local y no tiene efectos fuera del proceso— eso es exacto.
@@ -46,12 +52,21 @@ public class ChargePaymentService {
     static final String SOURCE = "/orderflow/payment-service";
     static final String AGGREGATE_TYPE = "payment";
 
+    private final OrderLock orderLock;
     private final PaymentRepository payments;
+    private final TimedOutOrderRepository timedOutOrders;
     private final PaymentGateway gateway;
     private final OutboxAppender outbox;
 
-    public ChargePaymentService(PaymentRepository payments, PaymentGateway gateway, OutboxAppender outbox) {
+    public ChargePaymentService(
+            OrderLock orderLock,
+            PaymentRepository payments,
+            TimedOutOrderRepository timedOutOrders,
+            PaymentGateway gateway,
+            OutboxAppender outbox) {
+        this.orderLock = orderLock;
         this.payments = payments;
+        this.timedOutOrders = timedOutOrders;
         this.gateway = gateway;
         this.outbox = outbox;
     }
@@ -60,12 +75,21 @@ public class ChargePaymentService {
     public void charge(EventEnvelope<InventoryReservedV1> incoming) {
         InventoryReservedV1 reserva = incoming.data();
         UUID orderId = reserva.orderId();
+        // Antes de mirar nada: si el vencimiento de esta orden está en curso, se espera a que
+        // comitee y se lee su lápida. Sin el cerrojo no se vería, y se cobraría (ADR-017)
+        orderLock.lock(orderId);
 
         // Segunda línea de defensa: si processed_message no atrapó el duplicado, el
         // UNIQUE (order_id) haría fallar el INSERT. Comprobarlo aquí lo convierte en un no-op
         // en vez de en una violación de constraint que acabaría en la DLQ.
         if (payments.existsForOrder(orderId)) {
             log.info("La orden {} ya tenía intento de cobro; no se cobra dos veces", orderId);
+            return;
+        }
+        // La orden venció antes de que llegara su reserva: el cobro esperaba en un escalón de
+        // retry, o inventario reservó tarde. Sin evento: la saga ya no espera este cobro
+        if (timedOutOrders.isTimedOut(orderId)) {
+            log.info("La orden {} venció antes de cobrarse; no se cobra", orderId);
             return;
         }
 

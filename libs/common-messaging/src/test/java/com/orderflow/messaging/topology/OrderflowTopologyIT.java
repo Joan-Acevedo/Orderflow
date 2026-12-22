@@ -76,11 +76,13 @@ class OrderflowTopologyIT extends AbstractIntegrationTest {
         "payment.failed.v1,              q.inventory.order-created",
         "order.timed_out.v1,             q.inventory.order-created",
         "inventory.reserved.v1,          q.payment.inventory-reserved",
+        "order.timed_out.v1,             q.payment.inventory-reserved",
         "inventory.reserved.v1,          q.order.saga",
         "inventory.reservation_failed.v1,q.order.saga",
         "inventory.released.v1,          q.order.saga",
         "payment.succeeded.v1,           q.order.saga",
         "payment.failed.v1,              q.order.saga",
+        "payment.refunded.v1,            q.order.saga",
         "order.created.v1,               q.notification.order",
         "order.confirmed.v1,             q.notification.order",
         "order.cancelled.v1,             q.notification.order",
@@ -103,9 +105,8 @@ class OrderflowTopologyIT extends AbstractIntegrationTest {
         // payment arranca solo con la reserva confirmada
         "order.created.v1,      q.payment.inventory-reserved, inventory.reserved.v1",
         "payment.succeeded.v1,  q.payment.inventory-reserved, inventory.reserved.v1",
-        // el timeout lo atiende inventario; payment no tiene nada que deshacer hasta que haya
-        // reembolso (ADR-016)
-        "order.timed_out.v1,    q.payment.inventory-reserved, inventory.reserved.v1",
+        // payment no consume su propio reembolso
+        "payment.refunded.v1,   q.payment.inventory-reserved, inventory.reserved.v1",
         // la saga agrega inventory.* y payment.*, no sus propios eventos de orden
         "order.created.v1,      q.order.saga,                 payment.succeeded.v1",
         // el timeout ya movió la orden al emitirse: si volviera por la saga, lo aplicaría dos veces

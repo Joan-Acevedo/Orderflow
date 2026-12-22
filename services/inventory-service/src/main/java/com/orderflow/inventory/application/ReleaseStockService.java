@@ -78,8 +78,9 @@ public class ReleaseStockService {
      * para una orden cancelada.
      *
      * <p>Si este servicio estaba caído, la lápida no actúa: los dos eventos esperan en la misma
-     * cola y llegan en orden, así que primero se reserva (y payment cobra) y después se libera. El
-     * stock vuelve, pero el cobro no: es el límite que ADR-016 deja para la tarea 3.7b.
+     * cola y llegan en orden, así que primero se reserva y después se libera. El stock vuelve, y
+     * payment, que recibe el mismo vencimiento, no deja la orden cobrada: o no la cobra o devuelve
+     * el cobro (ADR-017).
      *
      * <p>Si el {@code order.created.v1} se procesa a la vez en otro hilo, las dos transacciones
      * insertan la reserva de la misma orden y el {@code UNIQUE (order_id)} hace fallar a una. El

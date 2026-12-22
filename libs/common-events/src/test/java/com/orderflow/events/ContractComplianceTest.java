@@ -65,7 +65,9 @@ class ContractComplianceTest {
                         List.of(new InventoryReservationFailedV1.MissingLine("SKU-1", 2, 0))),
                 new InventoryReleasedV1(ORDER_ID, UUID.randomUUID(), "PAYMENT_FAILED"),
                 new PaymentSucceededV1(ORDER_ID, UUID.randomUUID(), new BigDecimal("59.98"), "AUTH-123"),
-                new PaymentFailedV1(ORDER_ID, PaymentFailedV1.Reason.CARD_DECLINED, false));
+                new PaymentFailedV1(ORDER_ID, PaymentFailedV1.Reason.CARD_DECLINED, false),
+                new PaymentRefundedV1(
+                        ORDER_ID, UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("59.98"), "SAGA_TIMEOUT"));
     }
 
     @ParameterizedTest
@@ -87,7 +89,7 @@ class ContractComplianceTest {
                 .collect(Collectors.toSet());
         Set<String> fixtures = todosLosEventos().map(EventData::eventType).collect(Collectors.toSet());
 
-        // si aparece un 9º evento sin fixture aquí, este test rompe el build
+        // si aparece un evento nuevo sin fixture aquí, este test rompe el build
         assertThat(fixtures).isEqualTo(catalogo);
     }
 

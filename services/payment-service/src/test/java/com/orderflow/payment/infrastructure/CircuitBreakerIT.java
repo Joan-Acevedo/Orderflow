@@ -108,7 +108,10 @@ class CircuitBreakerIT extends AbstractIntegrationTest {
         admin.purgeQueue(COLA);
         admin.purgeQueue(DLQ);
         retry.tiers().forEach(ttl -> admin.purgeQueue(OrderflowTopology.retryQueueOf(COLA, ttl)));
+        // refund antes que payment: lo referencia con una FK (V4, ADR-017)
+        jdbc.update("DELETE FROM refund");
         jdbc.update("DELETE FROM payment");
+        jdbc.update("DELETE FROM timed_out_order");
         jdbc.update("DELETE FROM outbox_event");
         jdbc.update("DELETE FROM processed_message");
         cerrarElCircuito();
