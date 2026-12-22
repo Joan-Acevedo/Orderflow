@@ -61,9 +61,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  * {@code e2e_inventory}, {@code e2e_payment} y {@code e2e_notification}, distintas dentro del mismo
  * contenedor. Es lo mismo que hace {@code infra/postgres/init-databases.sh} en el despliegue real,
  * y se replica aquí a propósito: si los contextos se conectaran con el superusuario del
- * contenedor —lo cómodo—, un servicio que leyera la base de otro pasaría el e2e en verde y el invariante 5 se
- * estaría dando por bueno sin comprobarlo. Con el {@code REVOKE CONNECT} de abajo, la
- * separación la impone Postgres y no la configuración.
+ * contenedor —lo cómodo—, un servicio que leyera la base de otro pasaría el e2e en verde y el
+ * invariante 5 se estaría dando por bueno sin comprobarlo. Con el {@code REVOKE CONNECT} de abajo,
+ * la separación la impone Postgres y no la configuración.
  *
  * <p>Es lo que hace concluyente el resultado: si el flujo llega a CONFIRMED es porque los
  * eventos viajaron por el broker, no porque tres servicios compartieran una tabla.

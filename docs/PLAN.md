@@ -445,6 +445,61 @@ El orden importa: la marca y el efecto **comitean juntos**. Si el efecto falla, 
 
 **Límite honesto que hay que documentar:** cuando el efecto es externo (enviar un email), la marca y el efecto no pueden ser atómicos. `notification-service` declara *at-least-once* en el envío y deduplica por `(order_id, notification_type)` con índice único, aceptando la ventana de un email repetido si el proceso muere entre el envío y el commit.
 
+**Cómo quedó en la 4.4 (ADR-022).**
+
+- **Qué avisa.** Cada uno de estos eventos manda un email:
+  - `order.created.v1`: orden recibida, con las líneas y el total.
+  - `order.confirmed.v1`: orden confirmada.
+  - `order.cancelled.v1`: orden cancelada, con el motivo.
+
+  `order.timed_out.v1` y cualquier otro `order.*` se confirman sin email y sin marca, porque un vencimiento siempre acaba en un `cancelled`. Un mensaje sin tipo va a la DLQ.
+- **A quién.** Los eventos no traen datos de contacto, y añadirlos obligaría a tocar
+  `order-service`. Todos los avisos van a un buzón fijo (`ORDERFLOW_NOTIFICATION_TO`, por defecto
+  `customers@orderflow.test`). El `orderId` va en el asunto y en el header `X-Orderflow-Order-Id`.
+  El texto está en inglés, como el README.
+- **La garantía.** Todo ocurre dentro de la transacción del `IdempotentHandler`:
+  1. Se marca el mensaje.
+  2. Se ejecuta `INSERT … ON CONFLICT DO NOTHING` en `sent_notification`, con
+     `UNIQUE (order_id, notification_type)`.
+  3. Si la fila es nueva, se envía por SMTP.
+
+  Si el envío falla, se revierte todo. Si el proceso muere entre el `250 OK` y el commit, el email
+  se repite: es la ventana *at-least-once* descrita arriba. La clave de negocio cubre además el mismo
+  hecho con otro `message_id`, y un replay posterior a la purga de `processed_message`.
+- **El SMTP también se clasifica.** Un 5xx es permanente y va a la DLQ al primer intento. Un 4xx,
+  un timeout o una conexión rechazada van al escalón siguiente. Spring no pone el código en la cadena
+  de causas; `SmtpReplyCodes` lo saca de `getMessageExceptions()`. Los timeouts SMTP son de 5 s,
+  porque el envío ocurre con la transacción abierta.
+- **Mailpit y no MailHog.** MailHog no se mantiene desde 2020. Mailpit v1.35.1 usa los mismos
+  puertos (SMTP 1025, UI 8025). Su modo *chaos* hace que el SMTP rechace con el código que se le
+  pida, y así se prueba un 4xx frente a un 5xx.
+- **Sin outbox ni JPA.** No publica eventos, así que excluye las autoconfiguraciones del outbox de
+  `common-messaging`; si no, las métricas de la 4.3 muestrearían una tabla que no existe. Escribe su
+  tabla con `JdbcTemplate`. Aun así lleva `publisher-confirm-type: simple`, porque las copias a retry
+  y a la DLQ se publican con confirm.
+- **Observabilidad.** Sirve actuator en el 8184 y Prometheus lo raspa. En Jaeger, su consumo cuelga
+  de los envíos de `order.created` y `order.confirmed`.
+- **Las pruebas.**
+  - `NotificationIT` (notification-service, contra Mailpit en Testcontainers) comprueba:
+    - un email por hito;
+    - `timed_out` y un tipo desconocido no envían email ni dejan marca;
+    - 20 entregas del mismo mensaje producen un email, y el mismo hecho con otro id en paralelo, también;
+    - un JSON roto o sin tipo va a la DLQ al primer intento;
+    - un 451 se reintenta y el email sale al volver el servidor;
+    - un 550 va a la DLQ sin fila ni marca;
+    - los timeouts SMTP están configurados.
+  - `NotificationTest` y `SmtpReplyCodesTest` prueban el texto del aviso y la lectura del código SMTP.
+  - En el e2e, `HappyPathIT` y `CompensationIT` esperan los avisos, y `TracePropagationIT` y
+    `MetricsContractIT` cuentan con el cuarto servicio. El SMTP se pasa solo al contexto de
+    notification, porque los cuatro comparten classpath.
+- **Límites.**
+  - Un email puede repetirse (ver arriba).
+  - Con un SMTP colgado, el envío retiene una conexión del pool hasta 15 s.
+  - Un destinatario mal configurado manda todos los avisos a la DLQ hasta que se corrige; después
+    se recuperan con el replay.
+  - Mailpit no cuenta en `SMTPRejected` los rechazos de su modo chaos, así que los tests miran el
+    contador de fallos del consumidor.
+
 **Configuración obligatoria del listener:**
 
 ```yaml
@@ -578,7 +633,7 @@ orderflow/
 │   └── notification-service/
 ├── e2e-tests/                     # solo src/test: levanta los servicios juntos y prueba la saga
 ├── infra/
-│   ├── docker-compose.yml         # rabbit, postgres, jaeger, prometheus, grafana, mailhog
+│   ├── docker-compose.yml         # rabbit, postgres, jaeger, prometheus, grafana, mailpit
 │   ├── postgres/init-databases.sh # crea 4 BD + 4 usuarios
 │   ├── prometheus/prometheus.yml
 │   └── grafana/provisioning/      # datasource + dashboards JSON versionados
@@ -604,7 +659,7 @@ orderflow/
 | **Unitario de dominio** | máquina de estados, reglas de reserva, clasificación de errores, política de retry | JUnit 5 + AssertJ puro (sin Spring) | `domain/` de cada servicio |
 | **Slice** | mapeo JPA, serialización del CloudEvent, validación contra JSON Schema | `@DataJpaTest` + Testcontainers, `@JsonTest` | por servicio |
 | **Integración** | flujo completo dentro de un servicio: consume mensaje → efecto en BD → evento en outbox | `@SpringBootTest` + Postgres y RabbitMQ en Testcontainers | por servicio |
-| **End-to-end** | los servicios de la saga juntos (3 desde 2.7; `notification` se suma en 4.4) | módulo `e2e-tests`: un contexto de Spring por servicio en la misma JVM, cada uno con su BD y su usuario | `e2e-tests` |
+| **End-to-end** | los servicios de la saga juntos (3 desde 2.7; `notification` se suma en la 4.4) | módulo `e2e-tests`: un contexto de Spring por servicio en la misma JVM, cada uno con su BD y su usuario | `e2e-tests` |
 | **Caos** | ver §7.3 | Testcontainers manipulando contenedores | `e2e-tests`, tag `chaos` |
 | **Carga** | 500 órdenes/min, p95 del POST | k6 en contenedor | `tools/k6` |
 
@@ -694,7 +749,7 @@ Piezas:
 
 **Cómo quedó en la 4.1 (ADR-019).**
 
-- **Las piezas 1, 2 y 4.** Los cuatro servicios llevan `micrometer-tracing-bridge-otel` y `opentelemetry-exporter-otlp`, solo en ejecución. El exportador manda con el cliente HTTP del JDK y no con OkHttp, que traería `kotlin-stdlib` (ADR-014). Los tres de la saga tienen `observation-enabled` en el template y en el listener. Muestrean el 100 % (`ORDERFLOW_TRACING_SAMPLING`) y exportan por OTLP/HTTP al Jaeger del compose (`ORDERFLOW_OTLP_TRACING_ENDPOINT`). `notification-service` lleva solo la parte de trazado: el bloque de RabbitMQ llega con la 4.4.
+- **Las piezas 1, 2 y 4.** Los cuatro servicios llevan `micrometer-tracing-bridge-otel` y `opentelemetry-exporter-otlp`, solo en ejecución. El exportador manda con el cliente HTTP del JDK y no con OkHttp, que traería `kotlin-stdlib` (ADR-014). Los tres de la saga tienen `observation-enabled` en el template y en el listener. Muestrean el 100 % (`ORDERFLOW_TRACING_SAMPLING`) y exportan por OTLP/HTTP al Jaeger del compose (`ORDERFLOW_OTLP_TRACING_ENDPOINT`). `notification-service` lleva solo la parte de trazado: el bloque de RabbitMQ llega con la 4.4. *(Llegó con ella, ADR-022.)*
 - **El portador.** Entre servicios, el contexto viaja en el header `traceparent` que escribe Spring AMQP, no en el campo del sobre. Las copias de retry, DLQ y replay conservan los headers, así que cada reintento es otro span de consumo colgado del mismo envío.
 - **La correlación.** Un `ObservationFilter` de `common-messaging` (`CorrelationIdObservationFilter`) pone `orderflow.correlation_id` en los spans de envío y de consumo, leído del header `correlationid`.
 - **La prueba.** `TracePropagationIT` (e2e-tests) comprueba que cada consumo del flujo feliz es hijo del envío de su mensaje, en los tres servicios. El harness apaga el envío OTLP, guarda los spans en memoria (`TrazasEnMemoria`) y fija el muestreo al 100 %. Los IT de cada servicio siguen sin trazado, que es lo que hace Boot en un `@SpringBootTest`.
@@ -732,7 +787,7 @@ Dashboard de Grafana **versionado en el repo** (`infra/grafana/provisioning/dash
   (8183), y `/metrics/per-object` de RabbitMQ, que es el único endpoint del plugin con la etiqueta
   `queue`. inventory y payment añaden `spring-boot-starter-web` solo para servir actuator. Todas las
   métricas llevan `service` como etiqueta común (`management.metrics.tags.service`).
-  notification-service se queda fuera hasta la 4.4.
+  notification-service se queda fuera hasta la 4.4. *(Entró con ella, en el 8184.)*
 - **Las métricas de negocio cuentan lo que comitea.** `SagaMetrics` es un puerto de `application/`.
   Su adaptador (`MicrometerSagaMetrics`) registra en el `afterCommit`, porque una orden revertida no
   existió y un contador no se deshace. `orders.terminal` lleva el motivo con el que sale
@@ -942,7 +997,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | 4.1 | OpenTelemetry en los 4 servicios + Jaeger; propagación por headers de mensaje | 2 | RNF-07 |
 | 4.2 | **Continuidad de traza a través del outbox** (guardar y restaurar `traceparent`) | 1.5 | RNF-07 |
 | 4.3 | Métricas de negocio + Prometheus + dashboard de Grafana versionado + alerta de DLQ | 2.5 | RNF-08 |
-| 4.4 | `notification-service` (consumidor ligero + MailHog) — *primer candidato al recorte* | 1.5 | RF-13 |
+| 4.4 | `notification-service` (consumidor ligero + Mailpit, que sustituye a MailHog: ADR-022) — *primer candidato al recorte* | 1.5 | RF-13 |
 | 4.5 | k6: 500 órdenes/min sostenidas, p95 del POST, resultados a `docs/` | 1.5 | RNF-05, RNF-06 |
 | 4.6 | `tools/demo/demo.sh`: flujo feliz + 3 flujos de fallo, salida legible, **contra las imágenes reales** (es lo que el e2e en-JVM de 2.7 no cubre: el empaquetado) | 1.5 | — |
 | 4.7 | README en inglés: gancho, problema, C4, diagramas de secuencia, tabla de garantías, "how I broke it", capturas, resultados | 2.5 | RNF-13 |
@@ -969,7 +1024,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-10 | S3 | `DlqAdminIT` (order-service) + `DeadLetterReplayerTest` (common-messaging) |
 | RF-11 | S3 | `SagaTimeoutIT` (order-service) + `StockReleaseIT` (inventory-service) + `RefundOnTimeoutIT` (payment-service) + `StalledSagaChaosIT` (e2e-tests, caos). Se llamaba `SagaTimeoutTest`; es un test de integración y sigue la convención `*IT` |
 | RF-12 | S2 | `OrderTimelineIT` |
-| RF-13 | S4 | `NotificationIT` (MailHog) |
+| RF-13 | S4 | `NotificationIT` (notification-service, contra Mailpit) + `HappyPathIT` y `CompensationIT` (e2e-tests) |
 | RNF-01 | S1/S3 | `OutboxAtomicityIT` + caos: `BrokerRestartChaosIT`, `PostgresOutageChaosIT` |
 | RNF-02 | S2/S3 | `DuplicateDeliveryIT` + caos: `ConsumerCrashChaosIT`, `DuplicateMessageChaosIT` |
 | RNF-03 | S2/S3 | e2e con Awaitility (< 30 s) |
