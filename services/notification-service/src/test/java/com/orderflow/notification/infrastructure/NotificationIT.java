@@ -16,6 +16,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
@@ -37,6 +38,7 @@ import com.orderflow.events.OrderCreatedV1;
 import com.orderflow.events.OrderTimedOutV1;
 import com.orderflow.events.Ulid;
 import com.orderflow.messaging.idempotency.IdempotentHandler;
+import com.orderflow.messaging.listener.ManualAckDispatcher;
 import com.orderflow.messaging.topology.OrderflowTopology;
 import com.orderflow.testing.AbstractIntegrationTest;
 import com.orderflow.testing.AmqpProbe;
@@ -81,6 +83,12 @@ class NotificationIT extends AbstractIntegrationTest {
     static void smtp(DynamicPropertyRegistry registry) {
         registry.add("spring.mail.host", SharedMailpit::smtpHost);
         registry.add("spring.mail.port", SharedMailpit::smtpPort);
+    }
+
+    /** El modo chaos es del contenedor, no del test: si un test falla a medias, el siguiente no lo hereda. */
+    @AfterEach
+    void smtpSano() {
+        mailpit.acceptAll();
     }
 
     @Test
@@ -186,11 +194,52 @@ class NotificationIT extends AbstractIntegrationTest {
         String roto = Ulid.generate();
         String sinTipo = Ulid.generate();
 
+        // De uno en uno: la espera descarta lo que no busca, y si el segundo llegara antes a la DLQ, la
+        // primera espera se lo llevaría por delante
         publicarCrudo(OrderCreatedV1.TYPE, roto, OrderCreatedV1.TYPE, "{\"specversion\":\"1.0\",\"id\":");
-        publicarCrudo(OrderCreatedV1.TYPE, sinTipo, null, EventJson.toJson(creada(UUID.randomUUID())));
-
         amqp.awaitDeadLetteredAtFirstAttempt(DLQ, roto, "permanent", ESPERA);
+
+        publicarCrudo(OrderCreatedV1.TYPE, sinTipo, null, EventJson.toJson(creada(UUID.randomUUID())));
         amqp.awaitDeadLetteredAtFirstAttempt(DLQ, sinTipo, "permanent", ESPERA);
+    }
+
+    @Test
+    void smtpRechazaCon451_reintentaYEnviaCuandoVuelve() {
+        // Un 4xx es "ahora no": el aviso espera en un escalón de retry y sale cuando el servidor acepta
+        UUID orderId = UUID.randomUUID();
+        int dlqAntes = profundidad(DLQ);
+        // Mailpit no cuenta en SMTPRejected lo que rechaza su modo chaos: el intento fallido se ve aquí
+        double fallosAntes = fallosTransitorios();
+        mailpit.rejectRecipients(451);
+
+        publicar(creada(orderId));
+
+        // Poll corto: la escalera del perfil it entera dura 1 s, y el servidor tiene que volver antes
+        Awaitility.await("el SMTP rechaza el primer intento")
+                .atMost(ESPERA)
+                .pollInterval(Duration.ofMillis(20))
+                .until(() -> fallosTransitorios() > fallosAntes);
+        mailpit.acceptAll();
+
+        esperarEmails(orderId, 1);
+        assertThat(enviadas(orderId)).isEqualTo(1);
+        assertThat(profundidad(DLQ)).as("un 4xx no manda el aviso a la DLQ").isEqualTo(dlqAntes);
+    }
+
+    @Test
+    void smtpRechazaCon550_vaALaDlqAlPrimerIntentoSinDejarRastro() {
+        // Un 5xx no cambia esperando: a la DLQ al primer intento, y sin fila ni marca para que el
+        // replay (ADR-013) lo envíe cuando se corrija la causa
+        UUID orderId = UUID.randomUUID();
+        EventEnvelope<OrderCreatedV1> creada = creada(orderId);
+        mailpit.rejectRecipients(550);
+
+        publicar(creada);
+
+        amqp.awaitDeadLetteredAtFirstAttempt(DLQ, creada.id(), "permanent", ESPERA);
+        assertThat(mailpit.messagesAbout(orderId)).isEmpty();
+        assertThat(enviadas(orderId)).isZero();
+        assertThat(marcados(creada.id())).isZero();
     }
 
     @Test
@@ -273,6 +322,17 @@ class NotificationIT extends AbstractIntegrationTest {
      */
     private double procesados() {
         return meters.find(IdempotentHandler.METRIC_PROCESSED).tag("consumer", CONSUMER).counters().stream()
+                .mapToDouble(Counter::count)
+                .sum();
+    }
+
+    private double fallosTransitorios() {
+        return meters
+                .find(ManualAckDispatcher.METRIC_FAILURES)
+                .tag("consumer", CONSUMER)
+                .tag("kind", "transient")
+                .counters()
+                .stream()
                 .mapToDouble(Counter::count)
                 .sum();
     }

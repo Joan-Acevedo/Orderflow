@@ -47,12 +47,11 @@ public final class MailpitProbe {
         return get("/api/v1/message/" + id).path("Text").asText();
     }
 
-    /** Cuántas veces ha rechazado el SMTP algo desde que arrancó el contenedor. */
-    public long smtpRejected() {
-        return get("/api/v1/info").path("RuntimeStats").path("SMTPRejected").asLong();
-    }
-
-    /** A partir de ahora el SMTP rechaza todo {@code RCPT TO} con {@code code} (modo chaos). */
+    /**
+     * A partir de ahora el SMTP rechaza todo {@code RCPT TO} con {@code code} (modo chaos). Ojo: Mailpit
+     * no suma estos rechazos a su {@code RuntimeStats.SMTPRejected}; el intento fallido se ve en el
+     * cliente.
+     */
     public void rejectRecipients(int code) {
         putChaos("{\"Recipient\":{\"ErrorCode\":%d,\"Probability\":100}}".formatted(code));
     }

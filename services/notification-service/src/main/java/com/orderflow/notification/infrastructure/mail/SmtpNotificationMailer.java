@@ -1,15 +1,18 @@
 package com.orderflow.notification.infrastructure.mail;
 
 import java.nio.charset.StandardCharsets;
+import java.util.OptionalInt;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 
 import org.springframework.mail.MailPreparationException;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Component;
 
+import com.orderflow.messaging.listener.PermanentProcessingException;
 import com.orderflow.notification.application.NotificationMailer;
 import com.orderflow.notification.domain.Notification;
 
@@ -30,9 +33,26 @@ public class SmtpNotificationMailer implements NotificationMailer {
         this.properties = properties;
     }
 
+    /**
+     * Un rechazo 5xx es la respuesta definitiva del servidor (destinatario inexistente, buzón que no
+     * acepta): reintentarlo cuatro veces solo retrasa la DLQ doce minutos, así que sale como permanente.
+     * Un 4xx, un timeout o una conexión rechazada pueden cambiar, y la excepción sale tal cual: el
+     * clasificador la trata como transitoria (ADR-010, ADR-022).
+     */
     @Override
     public void send(Notification notification) {
-        mailSender.send(redactar(notification));
+        try {
+            mailSender.send(redactar(notification));
+        } catch (MailSendException e) {
+            OptionalInt codigo = SmtpReplyCodes.of(e);
+            if (codigo.isPresent() && codigo.getAsInt() / 100 == 5) {
+                throw new PermanentProcessingException(
+                        "El SMTP rechazó el aviso de la orden %s con %d"
+                                .formatted(notification.orderId(), codigo.getAsInt()),
+                        e);
+            }
+            throw e;
+        }
     }
 
     private MimeMessage redactar(Notification notification) {
