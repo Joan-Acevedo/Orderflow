@@ -14,6 +14,9 @@ dependencies {
     testImplementation(project(":libs:common-testing"))
     // Los nombres de cola y de DLQ salen de la topología, no de literales copiados en el test.
     testImplementation(project(":libs:common-messaging"))
+    // La suite de caos lee los contadores de cada servicio (duplicados, fallos, reintentos).
+    // common-messaging lo usa como `implementation`, así que no llega al classpath de compilación.
+    testImplementation("io.micrometer:micrometer-core")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     // El test habla con order-service por HTTP de verdad. spring-web llega al classpath de

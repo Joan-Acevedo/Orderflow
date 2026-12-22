@@ -585,7 +585,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..017.md
+    ├── adr/ADR-000..018.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -645,6 +645,26 @@ Estos cinco no se recortan nunca. Cada uno se enlaza desde el README:
 
 Se ejecutan en un job separado de CI (`chaos`) porque son lentos. Van con tag JUnit `@Tag("chaos")`.
 
+**Cómo quedó en la 3.8 (ADR-018).**
+
+- **Dónde y con qué configuración.** Las clases `*ChaosIT` de `e2e-tests` corren sobre la misma `OrderflowStack` que el flujo feliz, **con la configuración de producción**. Las esperas cubren el backoff real del outbox y los escalones reales. La espera máxima para la recuperación es `SagaDriver.LIMITE_RECUPERACION`, de 3 min.
+- **Cómo se rompe cada pieza.**
+  - El broker y Postgres se paran y se arrancan con `docker stop`/`start` del contenedor real (`ContainerLifecycle`, que ahora también sabe esperar a Postgres).
+  - `payment-service` se apaga cerrando su contexto, o se deja vivo sin consumir parando sus listeners.
+  - La muerte entre el commit y el ack la provoca `CaidaAntesDelAck`. Envuelve el `ManualAckDispatcher` y, armado para un mensaje, convierte su `basicAck` en el cierre del canal físico. El broker lo reentrega marcado `redelivered`. El plan decía "excepción justo después del commit", pero esa excepción la clasifica el dispatcher y acaba en un escalón de retry, no en una reentrega del broker.
+- **Qué prueba cada test.** Cada uno fuerza una parte determinista para no pasar en verde sin haber roto nada.
+
+| Escenario | Test | Lo determinista |
+|---|---|---|
+| Broker caído | `BrokerRestartChaosIT` | 5 órdenes en vuelo y 5 creadas con el broker parado, cuyo evento solo puede salir después. Las 10 llegan a `CONFIRMED` con un solo efecto en cada servicio |
+| Consumidor muere antes del ack | `ConsumerCrashChaosIT` | payment cobra, comitea y su canal se cierra sin ack. La reentrega llega marcada `redelivered` y la descarta `processed_message`: un duplicado en la métrica, un cobro |
+| Postgres caído | `PostgresOutageChaosIT` | publicación: eventos pendientes (creados con el broker parado) cuando cae la base, y se espera ver subir `hikaricp.connections.timeout` antes de levantarla. Consumo: cobros acumulados en la cola con payment en pausa; payment consume con la base caída y se espera a ver el fallo `transient` antes de levantarla |
+| Duplicado a mano | `DuplicateMessageChaosIT` | el `inventory.reserved.v1` real del outbox de inventario, 20 veces con su `message_id`: 20 duplicados en payment y 20 en la saga, un cobro |
+| Mensaje envenenado | `PoisonMessageChaosIT` | un JSON cortado con tipo `inventory.reserved.v1` llega a dos DLQ con `x-retry-count=0`, la causa raíz de Jackson y ningún reintento en las métricas. Después, una orden normal pasa |
+| Saga estancada | `StalledSagaChaosIT` | payment apagado, la orden se envejece con SQL (como `SagaTimeoutIT`) y la cancela el job real. Al volver, payment procesa la reserva y el vencimiento: no queda ningún cobro sin devolver, gane quien gane el cerrojo |
+
+- **Límites (ADR-018).** Cerrar un contexto es un apagado ordenado, no un `kill -9`. El interceptor cierra un canal, no el proceso. "Postgres caído" es una caída global (ADR-007). El escenario con `docker kill` de un servicio de verdad espera a las imágenes de la 4.6.
+
 ### 7.4 Cobertura
 
 JaCoCo con umbrales **por módulo**, no globales:
@@ -697,7 +717,7 @@ Dashboard de Grafana **versionado en el repo** (`infra/grafana/provisioning/dash
 |---|---|---|
 | `lint` | `./gradlew spotlessCheck` | sí |
 | `build-test` | `./gradlew build` (unitarios + slice + integración con Testcontainers) | sí |
-| `chaos` | `./gradlew chaosTest` | sí (es la razón de ser del repo) |
+| `chaos` | `./gradlew chaosTest`, detrás de `build-test` para no gastar minutos si ya falla (desde la 3.8) | sí (es la razón de ser del repo) |
 | `gitleaks` | escaneo de secretos | sí |
 | `coverage` | `jacocoTestCoverageVerification` + comentario en el PR | sí |
 
@@ -871,16 +891,16 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-05 | S2 | `PaymentSimulatorIT` |
 | RF-06 | S1/S2 | `IdempotencyKeyIT` + `DuplicateDeliveryIT` |
 | RF-07 | S3 | `RetryTierIT` |
-| RF-08 | S3 | `RetryAndDlqIT` (payment-service) + `DeadLetterIT` (common-messaging) |
+| RF-08 | S3 | `RetryAndDlqIT` (payment-service) + `DeadLetterIT` (common-messaging) + `PoisonMessageChaosIT` (e2e-tests, caos) |
 | RF-09 | S3 | `CompensationIT` (e2e-tests) + `StockReleaseIT` (inventory-service) + `RefundOnTimeoutIT` (payment-service) |
 | RF-10 | S3 | `DlqAdminIT` (order-service) + `DeadLetterReplayerTest` (common-messaging) |
-| RF-11 | S3 | `SagaTimeoutIT` (order-service) + `StockReleaseIT` (inventory-service) + `RefundOnTimeoutIT` (payment-service). Se llamaba `SagaTimeoutTest`; es un test de integración y sigue la convención `*IT` |
+| RF-11 | S3 | `SagaTimeoutIT` (order-service) + `StockReleaseIT` (inventory-service) + `RefundOnTimeoutIT` (payment-service) + `StalledSagaChaosIT` (e2e-tests, caos). Se llamaba `SagaTimeoutTest`; es un test de integración y sigue la convención `*IT` |
 | RF-12 | S2 | `OrderTimelineIT` |
 | RF-13 | S4 | `NotificationIT` (MailHog) |
-| RNF-01 | S1/S3 | `OutboxAtomicityIT` + caos |
-| RNF-02 | S2 | `DuplicateDeliveryIT` |
+| RNF-01 | S1/S3 | `OutboxAtomicityIT` + caos: `BrokerRestartChaosIT`, `PostgresOutageChaosIT` |
+| RNF-02 | S2/S3 | `DuplicateDeliveryIT` + caos: `ConsumerCrashChaosIT`, `DuplicateMessageChaosIT` |
 | RNF-03 | S2/S3 | e2e con Awaitility (< 30 s) |
-| RNF-04 | S3 | `BrokerRestartChaosTest` |
+| RNF-04 | S3 | `BrokerRestartChaosIT`. Se llamaba `BrokerRestartChaosTest`; es un test de integración y sigue la convención `*IT` |
 | RNF-05 | S4 | informe de k6 en `docs/` |
 | RNF-06 | S4 | informe de k6 (p95 del POST) |
 | RNF-07 | S4 | captura de Jaeger en el README |

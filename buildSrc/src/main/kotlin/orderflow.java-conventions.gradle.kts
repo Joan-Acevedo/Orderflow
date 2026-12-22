@@ -63,6 +63,12 @@ tasks.register<Test>("chaosTest") {
     useJUnitPlatform {
         includeTags("chaos")
     }
+    // Lo mismo que `test`: sin esto, el job `chaos` de CI acaba en BUILD SUCCESSFUL sin nombrar
+    // ni un escenario, y no se distingue "pasaron los seis" de "no se ejecutó ninguno".
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
     shouldRunAfter(tasks.named("test"))
 }
 

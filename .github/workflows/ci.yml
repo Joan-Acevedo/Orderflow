@@ -1,7 +1,7 @@
 # CI de OrderFlow (tarea 1.9 de docs/PLAN.md §10). En un proyecto de una sola persona
 # el revisor ES el CI: estos jobs son los que bloquean el merge (§9.1).
 #
-# Los jobs `chaos`, `gitleaks` y `coverage` de §9 llegan en sprints posteriores.
+# Los jobs `gitleaks` y `coverage` de §9 llegan en sprints posteriores.
 name: CI
 
 on:
@@ -68,4 +68,34 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+          retention-days: 7
+
+  chaos:
+    name: chaos (suite de caos)
+    # La razón de ser del repo (§7.3, ADR-018): bloquea el merge igual que los demás.
+    # Va detrás de build-test y no en paralelo: si la suite normal ya falla, gastar los minutos de
+    # la de caos no aporta nada. El plan Free da 2.000 min/mes y esta es la más lenta.
+    needs: build-test
+    runs-on: ubuntu-latest
+    # Seis escenarios con la configuración de producción: backoff del outbox, escalones de retry y
+    # barrido de timeout reales. Una recuperación que falla tarda hasta 3 min en reportarse.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Suite de caos
+        run: ./gradlew chaosTest --stacktrace
+
+      - name: Publicar informes de caos
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: informes-de-caos
+          path: |
+            **/build/reports/tests/chaosTest/
+            **/build/test-results/chaosTest/
           retention-days: 7

@@ -1,11 +1,16 @@
 package com.orderflow.testing;
 
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
+import java.util.Properties;
 import java.util.concurrent.Callable;
 
 import org.awaitility.Awaitility;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.ContainerState;
+import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.RabbitMQContainer;
 
 import com.github.dockerjava.api.DockerClient;
@@ -70,6 +75,11 @@ public final class ContainerLifecycle {
             // cliente AMQP conecta, la API de management ya responde (ContainerLifecycleIT)
             return () -> aceptaConexionAmqp(broker);
         }
+        if (container instanceof PostgreSQLContainer<?> postgres) {
+            // Mientras recupera tras el arranque, Postgres acepta el TCP y rechaza la sesión con
+            // "the database system is starting up". Solo una consulta dice que ya atiende.
+            return () -> respondeConsulta(postgres);
+        }
         throw new IllegalArgumentException(
                 "ContainerLifecycle no sabe cuándo %s acepta clientes: añade aquí su comprobación con un cliente real"
                         .formatted(container.getClass().getSimpleName()));
@@ -85,6 +95,19 @@ public final class ContainerLifecycle {
         factory.setConnectionTimeout(1_000);
         try (Connection conexion = factory.newConnection("container-lifecycle")) {
             return conexion.isOpen();
+        }
+    }
+
+    private static boolean respondeConsulta(PostgreSQLContainer<?> postgres) throws SQLException {
+        Properties credenciales = new Properties();
+        credenciales.setProperty("user", postgres.getUsername());
+        credenciales.setProperty("password", postgres.getPassword());
+        // en segundos: sin esto, un intento contra el puerto aún cerrado esperaría el defecto del
+        // driver (10 s) y cada vuelta de la espera tardaría lo mismo
+        credenciales.setProperty("connectTimeout", "1");
+        try (java.sql.Connection conexion = DriverManager.getConnection(postgres.getJdbcUrl(), credenciales);
+                Statement sentencia = conexion.createStatement()) {
+            return sentencia.execute("SELECT 1");
         }
     }
 
