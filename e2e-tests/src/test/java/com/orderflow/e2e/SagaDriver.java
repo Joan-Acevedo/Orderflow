@@ -7,6 +7,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.orderflow.events.EventJson;
 import com.orderflow.messaging.topology.OrderflowTopology;
+import com.orderflow.testing.MailpitProbe;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -71,11 +73,12 @@ final class SagaDriver {
 
     static final String CONSUMIDOR_DE_LA_SAGA = "order.saga";
 
-    /** Las colas de trabajo que tienen consumidor en la pila. La de notificaciones aún no lo tiene. */
-    private static final List<String> COLAS_DE_LA_SAGA = List.of(
+    /** Las colas de trabajo de la pila, todas con consumidor desde que notification-service entró (4.4). */
+    private static final List<String> COLAS_DE_TRABAJO = List.of(
             OrderflowTopology.QUEUE_ORDER_SAGA,
             OrderflowTopology.QUEUE_INVENTORY_ORDER_CREATED,
-            OrderflowTopology.QUEUE_PAYMENT_INVENTORY_RESERVED);
+            OrderflowTopology.QUEUE_PAYMENT_INVENTORY_RESERVED,
+            OrderflowTopology.QUEUE_NOTIFICATION_ORDER);
 
     private final OrderflowStack pila;
     private final TestRestTemplate http;
@@ -169,6 +172,31 @@ final class SagaDriver {
                         .extracting(fila -> fila.get("published_at"))
                         .isNotNull());
         return leerJson(filasDeOutbox(orderId, eventType).get(0).get("payload").toString());
+    }
+
+    /**
+     * Espera a que notification-service haya avisado de los hitos de la orden, y solo de esos (RF-13,
+     * ADR-022). Un aviso repetido o de más también hace fallar la espera. Devuelve el texto de cada
+     * aviso por su asunto.
+     */
+    Map<String, String> esperarAvisos(UUID orderId, String... hitos) {
+        MailpitProbe buzon = pila.mailpit();
+        List<String> asuntos = Arrays.stream(hitos)
+                .map(hito -> "Order " + orderId + " " + hito)
+                .toList();
+        Awaitility.await("los avisos " + asuntos)
+                .atMost(LIMITE_SAGA)
+                .pollInterval(Duration.ofMillis(250))
+                .untilAsserted(() -> assertThat(buzon.messagesAbout(orderId))
+                        .extracting(email -> email.path("Subject").asText())
+                        .containsExactlyInAnyOrderElementsOf(asuntos));
+        Map<String, String> avisos = new LinkedHashMap<>();
+        for (JsonNode email : buzon.messagesAbout(orderId)) {
+            avisos.put(
+                    email.path("Subject").asText(),
+                    buzon.textOf(email.path("ID").asText()));
+        }
+        return avisos;
     }
 
     // ---------- consultas ----------
@@ -298,7 +326,7 @@ final class SagaDriver {
      */
     void esperarReposo() {
         List<String> colas = new ArrayList<>();
-        for (String cola : COLAS_DE_LA_SAGA) {
+        for (String cola : COLAS_DE_TRABAJO) {
             colas.add(cola);
             pila.escalonesDeRetry().forEach(ttl -> colas.add(OrderflowTopology.retryQueueOf(cola, ttl)));
         }
@@ -335,7 +363,7 @@ final class SagaDriver {
     /** Cuántos mensajes hay en la DLQ de cada cola de trabajo, por nombre de cola. */
     Map<String, Integer> profundidadDeLasDlq() {
         Map<String, Integer> profundidad = new LinkedHashMap<>();
-        for (String cola : COLAS_DE_LA_SAGA) {
+        for (String cola : COLAS_DE_TRABAJO) {
             String dlq = OrderflowTopology.deadLetterQueueOf(cola);
             QueueInformation info = rabbit.getQueueInfo(dlq);
             assertThat(info)

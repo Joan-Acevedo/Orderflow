@@ -14,6 +14,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,23 +41,27 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.orderflow.inventory.InventoryServiceApplication;
 import com.orderflow.messaging.retry.RetryProperties;
+import com.orderflow.notification.NotificationServiceApplication;
 import com.orderflow.order.OrderServiceApplication;
 import com.orderflow.payment.PaymentServiceApplication;
 import com.orderflow.testing.ContainerLifecycle;
+import com.orderflow.testing.MailpitProbe;
 import com.orderflow.testing.SharedContainers;
+import com.orderflow.testing.SharedMailpit;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * Los tres servicios de la saga corriendo a la vez contra el mismo Postgres y el mismo
- * RabbitMQ, para que un test pueda hacer un POST y comprobar que la orden avanza sola.
+ * Los tres servicios de la saga y el consumidor de notificaciones (desde la 4.4) corriendo a la vez
+ * contra el mismo Postgres, el mismo RabbitMQ y el mismo Mailpit, para que un test pueda hacer un
+ * POST y comprobar que la orden avanza sola y que el cliente recibe sus avisos.
  *
  * <p><b>Contextos separados, no uno compartido.</b> Cada servicio arranca su propia
  * {@code SpringApplication} con SU base de datos y SU usuario: {@code e2e_order},
- * {@code e2e_inventory} y {@code e2e_payment}, distintas dentro del mismo contenedor. Es lo
- * mismo que hace {@code infra/postgres/init-databases.sh} en el despliegue real, y se replica
- * aquí a propósito: si los tres contextos se conectaran con el superusuario del contenedor —lo
- * cómodo—, un servicio que leyera la base de otro pasaría el e2e en verde y el invariante 5 se
+ * {@code e2e_inventory}, {@code e2e_payment} y {@code e2e_notification}, distintas dentro del mismo
+ * contenedor. Es lo mismo que hace {@code infra/postgres/init-databases.sh} en el despliegue real,
+ * y se replica aquí a propósito: si los contextos se conectaran con el superusuario del
+ * contenedor —lo cómodo—, un servicio que leyera la base de otro pasaría el e2e en verde y el invariante 5 se
  * estaría dando por bueno sin comprobarlo. Con el {@code REVOKE CONNECT} de abajo, la
  * separación la impone Postgres y no la configuración.
  *
@@ -101,6 +106,7 @@ public final class OrderflowStack {
 
     private static final String BD_INVENTORY = "e2e_inventory";
     private static final String BD_PAYMENT = "e2e_payment";
+    private static final String BD_NOTIFICATION = "e2e_notification";
 
     private static OrderflowStack instancia;
 
@@ -112,6 +118,8 @@ public final class OrderflowStack {
     private final ConfigurableApplicationContext inventory;
     /** El único que se reemplaza: la saga estancada lo apaga y lo vuelve a levantar. */
     private volatile ConfigurableApplicationContext payment;
+    /** El consumidor del fan-out (tarea 4.4): avisa por email a un Mailpit de verdad (ADR-022). */
+    private final ConfigurableApplicationContext notification;
 
     private final TestRestTemplate http;
     private final RabbitTemplate rabbit;
@@ -135,6 +143,15 @@ public final class OrderflowStack {
         this.order = arrancar(OrderServiceApplication.class, "order", BD_ORDER);
         this.inventory = arrancar(InventoryServiceApplication.class, "inventory", BD_INVENTORY);
         this.payment = arrancarPaymentService();
+        // El SMTP, solo a este contexto. Los cuatro comparten classpath y con él el starter de mail:
+        // con spring.mail.host puesto, los otros tres crearían un JavaMailSender que no tienen en
+        // producción, y su health dependería de Mailpit.
+        this.notification = arrancar(
+                NotificationServiceApplication.class,
+                "notification",
+                BD_NOTIFICATION,
+                "--spring.mail.host=" + SharedMailpit.smtpHost(),
+                "--spring.mail.port=" + SharedMailpit.smtpPort());
 
         int puerto = puertoDe(order);
         // Con timeouts: `crearOrden` hace un POST bloqueante fuera de cualquier Awaitility, así
@@ -176,6 +193,15 @@ public final class OrderflowStack {
         return jdbc(payment);
     }
 
+    public JdbcTemplate notificationDb() {
+        return jdbc(notification);
+    }
+
+    /** El buzón al que notification-service manda los avisos (ADR-022). */
+    public MailpitProbe mailpit() {
+        return SharedMailpit.probe();
+    }
+
     /** Para mirar el estado de las colas — sobre todo, que las DLQ estén vacías. */
     public RabbitAdmin rabbitAdmin() {
         return new RabbitAdmin(order.getBean(RabbitTemplate.class).getConnectionFactory());
@@ -209,7 +235,7 @@ public final class OrderflowStack {
         Map<String, String> scrapes = new LinkedHashMap<>();
         try (HttpClient cliente =
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
-            for (ConfigurableApplicationContext contexto : List.of(order, inventory, payment)) {
+            for (ConfigurableApplicationContext contexto : List.of(order, inventory, payment, notification)) {
                 String servicio = contexto.getEnvironment().getRequiredProperty("spring.application.name");
                 HttpRequest peticion = HttpRequest.newBuilder(
                                 URI.create("http://localhost:" + puertoDe(contexto) + "/actuator/prometheus"))
@@ -294,11 +320,15 @@ public final class OrderflowStack {
         return arrancar(PaymentServiceApplication.class, "payment", BD_PAYMENT);
     }
 
-    private ConfigurableApplicationContext arrancar(Class<?> aplicacion, String servicio, String baseDeDatos) {
+    /** {@code propias}: argumentos que solo lleva este servicio, detrás de los comunes. */
+    private ConfigurableApplicationContext arrancar(
+            Class<?> aplicacion, String servicio, String baseDeDatos, String... propias) {
         Path recursos = recursosDe(servicio);
         Credenciales duenio = prepararBase(baseDeDatos);
+        List<String> argumentos = new ArrayList<>(List.of(argumentosComunes(recursos, baseDeDatos, duenio)));
+        argumentos.addAll(List.of(propias));
         return new SpringApplicationBuilder(aplicacion)
-                // Los tres, como en producción: inventory y payment sirven actuator (ADR-021)
+                // Los cuatro, como en producción: los consumidores sirven actuator (ADR-021)
                 .web(WebApplicationType.SERVLET)
                 .bannerMode(Banner.Mode.OFF)
                 // Antes del refresh, para que envuelva el dispatcher antes de que se inyecte en los
@@ -311,30 +341,35 @@ public final class OrderflowStack {
                 // La configuración real del servicio, como propiedades por defecto: es la
                 // precedencia más baja, así que los argumentos de abajo la sobrescriben.
                 .properties(leerYaml(recursos.resolve("application.yml")))
-                .run(
-                        // Un directorio inexistente marcado como opcional: apaga la carga normal
-                        // de config data sin que el arranque falle. Sin esto, el application.yml
-                        // de otro servicio ganaría por precedencia.
-                        "--spring.config.location=optional:classpath:/e2e-sin-config/",
-                        // Sustituye la ubicación, no la añade: si algún servicio llegara a
-                        // declarar `locations` propias, el e2e migraría distinto que producción.
-                        "--spring.flyway.locations=filesystem:" + recursos.resolve("db/migration"),
-                        "--spring.datasource.url=" + SharedContainers.jdbcUrlOf(baseDeDatos),
-                        "--spring.datasource.username=" + duenio.usuario(),
-                        "--spring.datasource.password=" + duenio.password(),
-                        "--spring.rabbitmq.host=" + SharedContainers.RABBITMQ.getHost(),
-                        "--spring.rabbitmq.port=" + SharedContainers.RABBITMQ.getAmqpPort(),
-                        "--spring.rabbitmq.username=" + SharedContainers.RABBITMQ.getAdminUsername(),
-                        "--spring.rabbitmq.password=" + SharedContainers.RABBITMQ.getAdminPassword(),
-                        // Puerto efímero: la suite no puede chocar con un servicio que el
-                        // desarrollador tenga levantado en el 8181.
-                        "--server.port=0",
-                        // Los spans van a TrazasEnMemoria, no al Jaeger del application.yml: en el CI no
-                        // hay nadie escuchando en el 4318 (ADR-019)
-                        "--management.otlp.tracing.export.enabled=false",
-                        // Fijo y no heredado de ORDERFLOW_TRACING_SAMPLING: la saga se muestrea entera o no se
-                        // muestrea, según caiga el POST (ADR-020), y con p < 1 TracePropagationIT pasaría a ratos
-                        "--management.tracing.sampling.probability=1.0");
+                .run(argumentos.toArray(String[]::new));
+    }
+
+    private static String[] argumentosComunes(Path recursos, String baseDeDatos, Credenciales duenio) {
+        return new String[] {
+            // Un directorio inexistente marcado como opcional: apaga la carga normal
+            // de config data sin que el arranque falle. Sin esto, el application.yml
+            // de otro servicio ganaría por precedencia.
+            "--spring.config.location=optional:classpath:/e2e-sin-config/",
+            // Sustituye la ubicación, no la añade: si algún servicio llegara a
+            // declarar `locations` propias, el e2e migraría distinto que producción.
+            "--spring.flyway.locations=filesystem:" + recursos.resolve("db/migration"),
+            "--spring.datasource.url=" + SharedContainers.jdbcUrlOf(baseDeDatos),
+            "--spring.datasource.username=" + duenio.usuario(),
+            "--spring.datasource.password=" + duenio.password(),
+            "--spring.rabbitmq.host=" + SharedContainers.RABBITMQ.getHost(),
+            "--spring.rabbitmq.port=" + SharedContainers.RABBITMQ.getAmqpPort(),
+            "--spring.rabbitmq.username=" + SharedContainers.RABBITMQ.getAdminUsername(),
+            "--spring.rabbitmq.password=" + SharedContainers.RABBITMQ.getAdminPassword(),
+            // Puerto efímero: la suite no puede chocar con un servicio que el
+            // desarrollador tenga levantado en el 8181.
+            "--server.port=0",
+            // Los spans van a TrazasEnMemoria, no al Jaeger del application.yml: en el CI no
+            // hay nadie escuchando en el 4318 (ADR-019)
+            "--management.otlp.tracing.export.enabled=false",
+            // Fijo y no heredado de ORDERFLOW_TRACING_SAMPLING: la saga se muestrea entera o no se
+            // muestrea, según caiga el POST (ADR-020), y con p < 1 TracePropagationIT pasaría a ratos
+            "--management.tracing.sampling.probability=1.0"
+        };
     }
 
     /**

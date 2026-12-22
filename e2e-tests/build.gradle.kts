@@ -3,7 +3,7 @@ plugins {
 }
 
 // Módulo de solo test: no tiene `src/main` y no se despliega — el jar que genera la convención
-// sale vacío. Depende de los tres servicios para arrancarlos en el mismo proceso (§7.1).
+// sale vacío. Depende de los cuatro servicios para arrancarlos en el mismo proceso (§7.1).
 dependencies {
     val bom = platform(libs.spring.boot.bom)
     testImplementation(bom)
@@ -11,6 +11,7 @@ dependencies {
     testImplementation(project(":services:order-service"))
     testImplementation(project(":services:inventory-service"))
     testImplementation(project(":services:payment-service"))
+    testImplementation(project(":services:notification-service"))
     testImplementation(project(":libs:common-testing"))
     // Los nombres de cola y de DLQ salen de la topología, no de literales copiados en el test.
     testImplementation(project(":libs:common-messaging"))
@@ -51,7 +52,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("orderflow.e2e.infra", infra.asFile.absolutePath)
 }
 
-listOf("order", "inventory", "payment").forEach { servicio ->
+listOf("order", "inventory", "payment", "notification").forEach { servicio ->
     val recursos = project(":services:$servicio-service")
         .layout
         .buildDirectory

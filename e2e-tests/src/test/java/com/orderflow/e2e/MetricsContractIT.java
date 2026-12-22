@@ -48,7 +48,12 @@ class MetricsContractIT {
     /** Nombre de una métrica en una expresión PromQL: lo nuestro, lo del plugin de RabbitMQ y Resilience4j. */
     private static final Pattern METRICA = Pattern.compile("\\b((?:orderflow|rabbitmq|resilience4j)_[a-z0-9_]+)\\b");
 
-    private static final List<String> SERVICIOS = List.of("order-service", "inventory-service", "payment-service");
+    private static final List<String> SERVICIOS =
+            List.of("order-service", "inventory-service", "payment-service", "notification-service");
+
+    /** notification-service no publica eventos: no tiene outbox que medir (ADR-022). */
+    private static final List<String> SERVICIOS_CON_OUTBOX =
+            List.of("order-service", "inventory-service", "payment-service");
 
     private static OrderflowStack pila;
 
@@ -96,7 +101,7 @@ class MetricsContractIT {
             assertThat(propias)
                     .as("%s no expone métricas de OrderFlow", servicio)
                     .isNotEmpty();
-            // Sin la etiqueta, los paneles por servicio mezclarían los tres
+            // Sin la etiqueta, los paneles por servicio mezclarían los cuatro
             assertThat(propias)
                     .as("métricas de %s sin service=\"%s\"", servicio, servicio)
                     .allSatisfy(linea -> assertThat(linea).contains("service=\"" + servicio + "\""));
@@ -111,13 +116,24 @@ class MetricsContractIT {
         Awaitility.await("los tres servicios publican pendientes y lag del outbox con valor")
                 .atMost(Duration.ofSeconds(30))
                 .pollInterval(Duration.ofMillis(500))
-                .untilAsserted(() -> pila.scrapesDePrometheus().forEach((servicio, scrape) -> {
-                    for (String metrica : List.of("orderflow_outbox_pending", "orderflow_outbox_lag_seconds")) {
-                        assertThat(valorDe(scrape, metrica))
-                                .as("%s de %s", metrica, servicio)
-                                .isFinite();
+                .untilAsserted(() -> {
+                    Map<String, String> scrapes = pila.scrapesDePrometheus();
+                    for (String servicio : SERVICIOS_CON_OUTBOX) {
+                        for (String metrica : List.of("orderflow_outbox_pending", "orderflow_outbox_lag_seconds")) {
+                            assertThat(valorDe(scrapes.get(servicio), metrica))
+                                    .as("%s de %s", metrica, servicio)
+                                    .isFinite();
+                        }
                     }
-                }));
+                });
+    }
+
+    @Test
+    void unServicioSinOutbox_noPublicaSusMetricas() {
+        // Si notification-service las publicara, valdrían NaN para siempre: consultaría una tabla
+        // outbox_event que no tiene, y el panel del outbox enseñaría un servicio roto que no lo está
+        assertThat(nombresDe(pila.scrapesDePrometheus().get("notification-service")))
+                .doesNotContain("orderflow_outbox_pending", "orderflow_outbox_lag_seconds");
     }
 
     // ---------- lo que usa infra/ ----------
