@@ -134,4 +134,4 @@ algo ya va mal.
 - `docs/PLAN.md` §2.5 (topología), §5.3 (reintentos, clasificación y DLQ)
 - ADR-003 (idempotencia), que absorbe la copia duplicada y el reparto del replay
 - ADR-010 (clasificación de errores), que decide qué es `permanent`
-- ADR-005 (topología de retry), pendiente en la 3.9
+- ADR-005 (topología de retry), escrito en la 3.9
