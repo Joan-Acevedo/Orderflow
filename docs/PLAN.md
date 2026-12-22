@@ -587,7 +587,7 @@ orderflow/
 │   └── k6/create-orders.js
 └── docs/
     ├── PLAN.md  AGENTS.md
-    ├── adr/ADR-000..018.md
+    ├── adr/ADR-000..019.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -691,6 +691,14 @@ Piezas:
 2. `spring.rabbitmq.template.observation-enabled: true` y `listener.observation-enabled: true` → Spring AMQP instrumenta productor y consumidor e inyecta/extrae `traceparent` en los headers del mensaje.
 3. **El eslabón difícil, y por eso el que más vale explicar:** el outbox rompe la traza, porque quien publica es un job posterior en otro hilo. Solución: al escribir la fila se guarda el `traceparent` actual en `headers`; al publicar, el publicador **extrae** ese contexto y lo usa como padre del span de publicación. Sin esto se ven dos trazas desconectadas y la demo pierde la mitad de su gracia.
 4. `correlationid` como atributo del span → se puede buscar la saga completa en Jaeger por id de orden.
+
+**Cómo quedó en la 4.1 (ADR-019).**
+
+- **Las piezas 1, 2 y 4.** Los cuatro servicios llevan `micrometer-tracing-bridge-otel` y `opentelemetry-exporter-otlp`, solo en ejecución. El exportador manda con el cliente HTTP del JDK y no con OkHttp, que traería `kotlin-stdlib` (ADR-014). Los tres de la saga tienen `observation-enabled` en el template y en el listener. Muestrean el 100 % (`ORDERFLOW_TRACING_SAMPLING`) y exportan por OTLP/HTTP al Jaeger del compose (`ORDERFLOW_OTLP_TRACING_ENDPOINT`). `notification-service` lleva solo la parte de trazado: el bloque de RabbitMQ llega con la 4.4.
+- **El portador.** Entre servicios, el contexto viaja en el header `traceparent` que escribe Spring AMQP, no en el campo del sobre. Las copias de retry, DLQ y replay conservan los headers, así que cada reintento es otro span de consumo colgado del mismo envío.
+- **La correlación.** Un `ObservationFilter` de `common-messaging` (`CorrelationIdObservationFilter`) pone `orderflow.correlation_id` en los spans de envío y de consumo, leído del header `correlationid`.
+- **La prueba.** `TracePropagationIT` (e2e-tests) comprueba que cada consumo del flujo feliz es hijo del envío de su mensaje, en los tres servicios. El harness apaga el envío OTLP, guarda los spans en memoria (`TrazasEnMemoria`) y fija el muestreo al 100 %. Los IT de cada servicio siguen sin trazado, que es lo que hace Boot en un `@SpringBootTest`.
+- **Límite hasta la 4.2.** El publicador del outbox no tiene span abierto, así que cada envío empieza una traza: una orden confirmada son la traza del POST y una por evento publicado, unidas solo por la correlación. Además, el `traceparent` que guarda `outbox_event.headers` se pisa al publicar. La 4.2 lo tiene que restaurar como padre del span de envío.
 
 ### 8.2 Métricas (RNF-08)
 
@@ -905,7 +913,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-04 | S3 | `BrokerRestartChaosIT`. Se llamaba `BrokerRestartChaosTest`; es un test de integración y sigue la convención `*IT` |
 | RNF-05 | S4 | informe de k6 en `docs/` |
 | RNF-06 | S4 | informe de k6 (p95 del POST) |
-| RNF-07 | S4 | captura de Jaeger en el README |
+| RNF-07 | S4 | `TracePropagationIT` (e2e-tests) + captura de Jaeger en el README |
 | RNF-08 | S4 | JSON del dashboard + captura de Grafana |
 | RNF-09 | S1 | `ContractComplianceTest` |
 | RNF-10 | S1–S3 | ausencia de H2 en el classpath (test de arquitectura) |

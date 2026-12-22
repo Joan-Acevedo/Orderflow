@@ -3,3 +3,4 @@ com.orderflow.messaging.TopologyAutoConfiguration
 com.orderflow.messaging.IdempotencyAutoConfiguration
 com.orderflow.messaging.ListenerAutoConfiguration
 com.orderflow.messaging.DeadLetterAdminAutoConfiguration
+com.orderflow.messaging.TracingAutoConfiguration
