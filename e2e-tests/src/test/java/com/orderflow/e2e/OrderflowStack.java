@@ -2,6 +2,10 @@ package com.orderflow.e2e;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -125,15 +129,14 @@ public final class OrderflowStack {
     }
 
     private OrderflowStack() {
-        // El de órdenes primero: es el único con HTTP y el que da la URL a los tests. Los otros
-        // dos son consumidores puros y el orden entre ellos da igual — la topología la declara
+        // El de órdenes primero: es el que da la API a los tests. Los otros dos solo sirven
+        // actuator (ADR-021), y el orden entre ellos da igual — la topología la declara
         // cualquiera que arranque, así que ninguno pierde mensajes por llegar tarde.
-        this.order = arrancar(OrderServiceApplication.class, "order", BD_ORDER, WebApplicationType.SERVLET);
-        this.inventory =
-                arrancar(InventoryServiceApplication.class, "inventory", BD_INVENTORY, WebApplicationType.NONE);
+        this.order = arrancar(OrderServiceApplication.class, "order", BD_ORDER);
+        this.inventory = arrancar(InventoryServiceApplication.class, "inventory", BD_INVENTORY);
         this.payment = arrancarPaymentService();
 
-        int puerto = ((ServletWebServerApplicationContext) order).getWebServer().getPort();
+        int puerto = puertoDe(order);
         // Con timeouts: `crearOrden` hace un POST bloqueante fuera de cualquier Awaitility, así
         // que un servicio colgado se comería el timeout del job de CI en vez de fallar aquí.
         this.http = new TestRestTemplate(new RestTemplateBuilder()
@@ -197,6 +200,41 @@ public final class OrderflowStack {
         return payment.getBean(MeterRegistry.class);
     }
 
+    /**
+     * Lo que lee Prometheus de {@code /actuator/prometheus} en cada servicio, por nombre de servicio
+     * (ADR-021). Por HTTP y no al registro: así falla también si un servicio deja de exponer el
+     * endpoint o pierde su servidor web, que es lo que dejaría su target en {@code DOWN}.
+     */
+    public Map<String, String> scrapesDePrometheus() {
+        Map<String, String> scrapes = new LinkedHashMap<>();
+        try (HttpClient cliente =
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            for (ConfigurableApplicationContext contexto : List.of(order, inventory, payment)) {
+                String servicio = contexto.getEnvironment().getRequiredProperty("spring.application.name");
+                HttpRequest peticion = HttpRequest.newBuilder(
+                                URI.create("http://localhost:" + puertoDe(contexto) + "/actuator/prometheus"))
+                        .timeout(Duration.ofSeconds(10))
+                        .build();
+                HttpResponse<String> respuesta = cliente.send(peticion, HttpResponse.BodyHandlers.ofString());
+                if (respuesta.statusCode() != 200) {
+                    throw new IllegalStateException(
+                            "%s respondió %d en /actuator/prometheus".formatted(servicio, respuesta.statusCode()));
+                }
+                scrapes.put(servicio, respuesta.body());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+        return scrapes;
+    }
+
+    private static int puertoDe(ConfigurableApplicationContext contexto) {
+        return ((ServletWebServerApplicationContext) contexto).getWebServer().getPort();
+    }
+
     /** Los spans que han exportado los servicios desde que arrancó la pila (ADR-019). */
     TrazasEnMemoria trazas() {
         return trazas;
@@ -253,15 +291,15 @@ public final class OrderflowStack {
     // ---------- arranque ----------
 
     private ConfigurableApplicationContext arrancarPaymentService() {
-        return arrancar(PaymentServiceApplication.class, "payment", BD_PAYMENT, WebApplicationType.NONE);
+        return arrancar(PaymentServiceApplication.class, "payment", BD_PAYMENT);
     }
 
-    private ConfigurableApplicationContext arrancar(
-            Class<?> aplicacion, String servicio, String baseDeDatos, WebApplicationType tipoWeb) {
+    private ConfigurableApplicationContext arrancar(Class<?> aplicacion, String servicio, String baseDeDatos) {
         Path recursos = recursosDe(servicio);
         Credenciales duenio = prepararBase(baseDeDatos);
         return new SpringApplicationBuilder(aplicacion)
-                .web(tipoWeb)
+                // Los tres, como en producción: inventory y payment sirven actuator (ADR-021)
+                .web(WebApplicationType.SERVLET)
                 .bannerMode(Banner.Mode.OFF)
                 // Antes del refresh, para que envuelva el dispatcher antes de que se inyecte en los
                 // listeners. Desarmado no cambia nada (ADR-018).

@@ -42,11 +42,14 @@ public class SagaTimeoutService {
     private final OrderRepository orders;
     private final OrderEventLogRepository eventLog;
     private final OutboxAppender outbox;
+    private final SagaMetrics metrics;
 
-    public SagaTimeoutService(OrderRepository orders, OrderEventLogRepository eventLog, OutboxAppender outbox) {
+    public SagaTimeoutService(
+            OrderRepository orders, OrderEventLogRepository eventLog, OutboxAppender outbox, SagaMetrics metrics) {
         this.orders = orders;
         this.eventLog = eventLog;
         this.outbox = outbox;
+        this.metrics = metrics;
     }
 
     /**
@@ -98,6 +101,9 @@ public class SagaTimeoutService {
                             vencimiento.id()),
                     ApplySagaEventService.AGGREGATE_TYPE,
                     orderId.toString());
+            // Desde INVENTORY_RESERVED la orden no se cierra aquí: cuenta cuando vuelva el stock,
+            // en ApplySagaEventService, con el SAGA_TIMEOUT que trae inventory.released.v1
+            metrics.orderClosed(order, OrderTimedOutV1.REASON);
         }
         log.info(
                 "Saga de la orden {} vencida: {} → {} (parada desde antes de {})",

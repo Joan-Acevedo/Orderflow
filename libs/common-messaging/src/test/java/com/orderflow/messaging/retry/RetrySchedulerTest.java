@@ -42,6 +42,19 @@ class RetrySchedulerTest {
     }
 
     @Test
+    void registerMeters_deUnConsumidor_dejaUnContadorACeroPorEscalon() {
+        scheduler.registerMeters("test.retry");
+
+        // sin un 0 previo, increase() no vería el primer reintento de un escalón (ADR-021)
+        assertThat(meters.find(RetryScheduler.METRIC_RETRY)
+                        .tag("consumer", "test.retry")
+                        .counters())
+                .allSatisfy(c -> assertThat(c.count()).isZero())
+                .extracting(c -> c.getId().getTag("tier"))
+                .containsExactlyInAnyOrder("5s", "30s", "2m", "10m");
+    }
+
+    @Test
     void schedule_enElPrimerReintento_grabaEnLaCopiaDondeSePublicoElMensaje() {
         when(publisher.publish(anyString(), anyString(), any(Message.class))).thenReturn(true);
 

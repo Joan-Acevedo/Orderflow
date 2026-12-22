@@ -713,7 +713,7 @@ Piezas:
 
 | Métrica | Tipo | Etiquetas |
 |---|---|---|
-| `orderflow.orders.created` | counter | — |
+| `orderflow.orders` (órdenes creadas; antes `orderflow.orders.created`, ver abajo) | counter | — |
 | `orderflow.orders.terminal` | counter | `status`, `reason` |
 | `orderflow.saga.duration` | timer | `outcome` |
 | `orderflow.outbox.pending` | gauge | `service` |
@@ -724,7 +724,61 @@ Piezas:
 | `rabbitmq_queue_messages_ready` | del plugin `rabbitmq_prometheus` | `queue` |
 | estado del circuit breaker | de Resilience4j | `name` |
 
-Dashboard de Grafana **versionado en el repo** (`infra/grafana/provisioning/dashboards/orderflow.json`), con 6 paneles: throughput de órdenes, duración de saga p50/p95, profundidad de colas, lag del outbox, reintentos por escalón, tamaño de la DLQ. Regla de alerta: DLQ > 10 mensajes durante 1 min.
+Dashboard de Grafana **versionado en el repo** (`infra/grafana/provisioning/dashboards/orderflow.json`), con 6 paneles: throughput de órdenes, duración de saga p50/p95, profundidad de colas, lag del outbox, reintentos por escalón, tamaño de la DLQ. En la 4.3 se añade un séptimo, el estado del circuit breaker del gateway, que pedía §5.3. Regla de alerta: DLQ > 10 mensajes durante 1 min.
+
+**Cómo quedó en la 4.3 (ADR-021).**
+
+- **El camino.** Prometheus raspa `/actuator/prometheus` de order (8181), inventory (8182) y payment
+  (8183), y `/metrics/per-object` de RabbitMQ, que es el único endpoint del plugin con la etiqueta
+  `queue`. inventory y payment añaden `spring-boot-starter-web` solo para servir actuator. Todas las
+  métricas llevan `service` como etiqueta común (`management.metrics.tags.service`).
+  notification-service se queda fuera hasta la 4.4.
+- **Las métricas de negocio cuentan lo que comitea.** `SagaMetrics` es un puerto de `application/`.
+  Su adaptador (`MicrometerSagaMetrics`) registra en el `afterCommit`, porque una orden revertida no
+  existió y un contador no se deshace. `orders.terminal` lleva el motivo con el que sale
+  `order.cancelled.v1` (`none` si se confirmó). Una orden que vence desde `INVENTORY_RESERVED` cuenta
+  al volver el stock, no al vencer. `saga.duration` publica el histograma para el p95.
+- **El contador de creadas se llama `orderflow.orders`**, no `orderflow.orders.created`. `_created`
+  es un sufijo reservado de OpenMetrics y el cliente de Prometheus lo quita: el panel habría buscado
+  `orderflow_orders_created_total` y Prometheus solo tendría `orderflow_orders_total`. Lo detectó
+  `MetricsContractIT` en su primera ejecución.
+- **El outbox se muestrea.** `OutboxMetrics` (common-messaging) consulta `outbox_event` cada 5 s en
+  un hilo propio, y los gauges leen la última muestra. El lag es la antigüedad del evento más viejo
+  sin publicar. Si la consulta falla, o la última muestra tiene más de tres intervalos (la consulta
+  sigue colgada esperando conexión o un lock), los gauges valen `NaN`, sin bloquear el scrape. Se
+  activa en todo servicio con outbox y `MeterRegistry`.
+- **`messages.processed` completa sus cuatro desenlaces.** `ok` y `duplicate` los cuenta el
+  `IdempotentHandler`; `retry` y `dlq`, el `ManualAckDispatcher`.
+- **Las series conocidas existen a cero.** Sin un 0 anterior, `rate()` no ve el primer suceso de
+  una serie con etiquetas, y los paneles de cierres, duración y reintentos salían vacíos. Se
+  registran a cero los cierres que permiten los contratos (`CONFIRMED/none` y `CANCELLED` con cada
+  motivo), los dos timers de la saga y, con el primer mensaje de cada consumidor, sus desenlaces,
+  sus fallos y sus escalones de retry. Cada listener registra su consumidor al construirse; el
+  dispatcher lo repite con cada mensaje por si uno lo olvida, sin dejar que un fallo ahí impida el
+  ack.
+- **La alerta.** `DeadLetterQueueBacklog` (`infra/prometheus/rules/`) es una regla de Prometheus, por
+  DLQ, sobre `ready + unacked`, para que un peek no reinicie el `for: 1m`. No hay Alertmanager: se ve
+  en `localhost:9090/alerts`.
+- **El compose** suma `prom/prometheus:v3.17.0` (9090) y `grafana/grafana:13.4.1` (3000). Grafana
+  abre el dashboard como página de inicio, con acceso anónimo de solo lectura. Los servicios se
+  raspan en `host.docker.internal` mientras no estén en el compose (4.6). Un cambio en el JSON del
+  dashboard no se vio en caliente (Docker Desktop en Windows, más de 9 min): se aplica con
+  `docker compose -f infra/docker-compose.yml restart grafana`.
+- **Las pruebas.**
+  - `SagaMetricsIT` (order-service): creación, confirmación, cancelación con motivo y timeout desde
+    los dos estados vigilados. Un cierre o una creación en una transacción revertida no cuentan.
+    `MicrometerSagaMetricsTest`: las series que existen a cero desde el arranque.
+  - `ManualAckDispatcherTest` y `RetrySchedulerTest` (common-messaging): `retry` y `dlq` por cada
+    camino de fallo, y las series de cada consumidor registradas a cero una sola vez.
+  - `OutboxMetricsIT` y `OutboxMetricsTest` (common-messaging): pendientes y lag contra Postgres, y
+    `NaN` cuando la base falla.
+  - `PrometheusRulesIT` (e2e-tests): `promtool test rules` con 5 casos (dispara a 11 durante 1 min, no
+    a 10, no si baja antes, cuenta los unacked de un peek, ignora colas de trabajo y escalones) y
+    `promtool check config`, con la imagen del compose.
+  - `MetricsContractIT` (e2e-tests): cada métrica del dashboard y de la alerta existe en el scrape
+    real de los tres servicios o del broker, y todas las propias llevan su `service`. El scrape va
+    por HTTP: el e2e arranca inventory y payment con servidor web, como en producción. Los gauges
+    del outbox tienen que tener valor, no solo nombre.
 
 ---
 
@@ -923,7 +977,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-05 | S4 | informe de k6 en `docs/` |
 | RNF-06 | S4 | informe de k6 (p95 del POST) |
 | RNF-07 | S4 | `TracePropagationIT` (e2e-tests) + `OutboxTracePropagationIT` (common-messaging) + captura de Jaeger en el README |
-| RNF-08 | S4 | JSON del dashboard + captura de Grafana |
+| RNF-08 | S4 | `SagaMetricsIT` (order-service) + `OutboxMetricsIT` (common-messaging) + `PrometheusRulesIT` y `MetricsContractIT` (e2e-tests) + JSON del dashboard + captura de Grafana |
 | RNF-09 | S1 | `ContractComplianceTest` |
 | RNF-10 | S1–S3 | ausencia de H2 en el classpath (test de arquitectura) |
 | RNF-11 | S1 | job de CI que hace `docker compose up` + smoke test |

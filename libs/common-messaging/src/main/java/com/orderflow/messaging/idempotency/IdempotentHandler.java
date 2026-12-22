@@ -30,11 +30,17 @@ public class IdempotentHandler {
 
     private static final Logger log = LoggerFactory.getLogger(IdempotentHandler.class);
 
-    /** docs/PLAN.md §8.2. Etiquetas: {@code consumer} y {@code result}. */
+    /**
+     * docs/PLAN.md §8.2. Etiquetas: {@code consumer} y {@code result}. Aquí se cuentan {@code ok} y
+     * {@code duplicate}; {@code retry} y {@code dlq} los cuenta el {@code ManualAckDispatcher}, que es
+     * quien decide a dónde va un mensaje que falló.
+     */
     public static final String METRIC_PROCESSED = "orderflow.messages.processed";
 
     public static final String RESULT_OK = "ok";
     public static final String RESULT_DUPLICATE = "duplicate";
+    public static final String RESULT_RETRY = "retry";
+    public static final String RESULT_DLQ = "dlq";
 
     private final ProcessedMessageStore store;
     private final TransactionTemplate tx;

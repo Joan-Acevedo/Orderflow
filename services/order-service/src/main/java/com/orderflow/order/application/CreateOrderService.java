@@ -12,7 +12,7 @@ import com.orderflow.order.domain.OrderLine;
 /**
  * Crea la orden y escribe order.created.v1 en el outbox EN LA MISMA transacción
  * (invariante 1): o comitean juntos o no existe ninguno. Publicar al broker es trabajo
- * del OutboxPublisher, nunca de este método.
+ * del OutboxPublisher, nunca de este método. La orden cuenta en las métricas solo si comitea.
  */
 @Service
 public class CreateOrderService {
@@ -21,10 +21,12 @@ public class CreateOrderService {
 
     private final OrderRepository orderRepository;
     private final OutboxAppender outbox;
+    private final SagaMetrics metrics;
 
-    public CreateOrderService(OrderRepository orderRepository, OutboxAppender outbox) {
+    public CreateOrderService(OrderRepository orderRepository, OutboxAppender outbox, SagaMetrics metrics) {
         this.orderRepository = orderRepository;
         this.outbox = outbox;
+        this.metrics = metrics;
     }
 
     @Transactional
@@ -42,6 +44,7 @@ public class CreateOrderService {
 
         Order saved = orderRepository.save(order);
         outbox.append(envelope, "order", order.id().toString());
+        metrics.orderCreated(saved);
         return saved;
     }
 

@@ -79,6 +79,69 @@ services:
       retries: 10
       start_period: 10s
 
+  # Métricas (tarea 4.3, docs/PLAN.md §8.2, ADR-021). Raspa el actuator de los servicios, que corren
+  # en el host hasta la 4.6, y el plugin de RabbitMQ. Las reglas de alerta y su config se montan del
+  # repo; PrometheusRulesIT (e2e-tests) las valida con la misma imagen.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: orderflow-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      # Es una demo: dos días bastan y el volumen no crece sin límite
+      - --storage.tsdb.retention.time=2d
+    ports:
+      - "127.0.0.1:${ORDERFLOW_PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      # Docker Desktop ya resuelve host.docker.internal; en Linux hay que pedirlo
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    container_name: orderflow-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${ORDERFLOW_GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${ORDERFLOW_GRAFANA_PASS:-orderflow-local}
+      # Para mirar no hace falta iniciar sesión: solo lectura, y el puerto solo escucha en 127.0.0.1
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      # Abrir localhost:3000 lleva directo al dashboard
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/orderflow.json
+      # Una demo local no avisa a nadie de que existe
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:${ORDERFLOW_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      # Datasource y dashboard salen del repo; sin volumen de datos, cada arranque parte de ellos.
+      # Subdirectorio a subdirectorio: montar provisioning/ entero taparía los vacíos de la imagen
+      # (plugins, alerting) y Grafana registraría un error por cada uno que falta
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
 volumes:
   postgres-data:
   rabbitmq-data:
+  prometheus-data:

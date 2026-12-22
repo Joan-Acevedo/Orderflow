@@ -67,12 +67,24 @@ public class RetryScheduler {
             return Optional.empty();
         }
         String escalon = OrderflowTopology.tierName(ttl);
-        Counter.builder(METRIC_RETRY)
+        contador(consumerName, escalon).increment();
+        return Optional.of(escalon);
+    }
+
+    /**
+     * Registra a cero la cuenta de reintentos de cada escalón para este consumidor (ADR-021). Sin un
+     * 0 previo, Prometheus no ve en {@code increase()} los reintentos que hacen nacer la serie, y el
+     * panel de reintentos se queda vacío justo la primera vez que algo falla.
+     */
+    public void registerMeters(String consumerName) {
+        tiers.forEach(ttl -> contador(consumerName, OrderflowTopology.tierName(ttl)));
+    }
+
+    private Counter contador(String consumerName, String escalon) {
+        return Counter.builder(METRIC_RETRY)
                 .tag("consumer", consumerName)
                 .tag("tier", escalon)
-                .register(meters)
-                .increment();
-        return Optional.of(escalon);
+                .register(meters);
     }
 
     /** Un header ausente o que no es una cuenta empieza de cero: lo peor que pasa es reintentar de más. */

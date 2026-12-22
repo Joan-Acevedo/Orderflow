@@ -27,7 +27,8 @@ Flyway · Testcontainers · Micrometer/OpenTelemetry → Jaeger · Prometheus + 
 - Caos (lento): `./gradlew chaosTest`
 - Formato: `./gradlew spotlessApply`
 - Infra local: `docker compose -f infra/docker-compose.yml up -d`
-- UI de RabbitMQ: http://localhost:15672 · Jaeger: http://localhost:16686 · Grafana: http://localhost:3000
+- UI de RabbitMQ: http://localhost:15672 · Jaeger: http://localhost:16686 · Grafana: http://localhost:3000 ·
+  Prometheus: http://localhost:9090
 
 Los tests de integración necesitan **Docker Desktop arrancado** (Testcontainers).
 

@@ -1,0 +1,108 @@
+# Tests de las alertas de OrderFlow (tarea 4.3, ADR-021). Los corre PrometheusRulesIT (e2e-tests):
+#
+#   promtool test rules /etc/prometheus/tests/orderflow-alerts.test.yml
+#
+# Las series imitan lo que da `/metrics/per-object` de RabbitMQ 4.3, con las etiquetas que le pone
+# el scrape de ../prometheus.yml. La regla se evalúa cada 15 s: con `for: 1m`, una DLQ que pasa de 10
+# en 0 s está pendiente a los 45 s y dispara a los 60 s.
+rule_files:
+  - ../rules/orderflow-alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: una DLQ por encima de 10 durante un minuto dispara, y no antes
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.payment.inventory-reserved.dlq"}'
+        values: "11x8"
+      - series: 'rabbitmq_queue_messages_unacked{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.payment.inventory-reserved.dlq"}'
+        values: "0x8"
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: DeadLetterQueueBacklog
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: DeadLetterQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: rabbitmq
+              instance: rabbitmq:15692
+              vhost: /
+              queue: q.payment.inventory-reserved.dlq
+            exp_annotations:
+              summary: La DLQ q.payment.inventory-reserved.dlq acumula 11 mensajes
+              description: >-
+                Más de 10 mensajes durante al menos 1 minuto. El motivo de cada uno está en sus headers:
+                GET /api/v1/admin/dlq/q.payment.inventory-reserved.dlq en order-service. Corregida la causa,
+                POST /api/v1/admin/dlq/q.payment.inventory-reserved.dlq/replay los devuelve a su cola (ADR-013).
+
+  - name: exactamente 10 no dispara aunque dure
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga.dlq"}'
+        values: "10x12"
+      - series: 'rabbitmq_queue_messages_unacked{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga.dlq"}'
+        values: "0x12"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DeadLetterQueueBacklog
+        exp_alerts: []
+
+  - name: los unacked cuentan, y un peek en mitad del minuto no reinicia la espera
+    interval: 15s
+    input_series:
+      # A los 30 s un peek tiene los 11 en la mano: ready cae a 0 y unacked sube a 11
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.inventory.order-created.dlq"}'
+        values: "11 11 0 11 11 11 11 11 11"
+      - series: 'rabbitmq_queue_messages_unacked{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.inventory.order-created.dlq"}'
+        values: "0 0 11 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DeadLetterQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: rabbitmq
+              instance: rabbitmq:15692
+              vhost: /
+              queue: q.inventory.order-created.dlq
+            exp_annotations:
+              summary: La DLQ q.inventory.order-created.dlq acumula 11 mensajes
+              description: >-
+                Más de 10 mensajes durante al menos 1 minuto. El motivo de cada uno está en sus headers:
+                GET /api/v1/admin/dlq/q.inventory.order-created.dlq en order-service. Corregida la causa,
+                POST /api/v1/admin/dlq/q.inventory.order-created.dlq/replay los devuelve a su cola (ADR-013).
+
+  - name: si baja de 10 antes del minuto no dispara
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga.dlq"}'
+        values: "11 11 11 3x9"
+      - series: 'rabbitmq_queue_messages_unacked{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga.dlq"}'
+        values: "0x12"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DeadLetterQueueBacklog
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: DeadLetterQueueBacklog
+        exp_alerts: []
+
+  - name: una cola de trabajo llena no es una DLQ
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga"}'
+        values: "500x12"
+      - series: 'rabbitmq_queue_messages_unacked{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga"}'
+        values: "10x12"
+      # Un escalón de retry tampoco, aunque su nombre lleve la cola de trabajo dentro
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga.retry.5s"}'
+        values: "50x12"
+      - series: 'rabbitmq_queue_messages_unacked{job="rabbitmq",instance="rabbitmq:15692",vhost="/",queue="q.order.saga.retry.5s"}'
+        values: "0x12"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DeadLetterQueueBacklog
+        exp_alerts: []
