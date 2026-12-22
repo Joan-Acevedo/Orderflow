@@ -48,10 +48,15 @@ final class TrazasEnMemoria implements SpanExporter {
         return CompletableResultCode.ofSuccess();
     }
 
-    /** Los spans de mensajería de una saga, de cualquier servicio. */
+    /** Los spans de mensajería y de outbox de una saga, de cualquier servicio. */
     List<SpanData> deLaCorrelacion(String correlacion) {
         return spans.stream()
                 .filter(span -> correlacion.equals(span.getAttributes().get(CORRELACION)))
                 .toList();
+    }
+
+    /** Todos los spans de una traza, también los que no llevan la correlación, como el del POST. */
+    List<SpanData> deLaTraza(String traceId) {
+        return spans.stream().filter(span -> traceId.equals(span.getTraceId())).toList();
     }
 }

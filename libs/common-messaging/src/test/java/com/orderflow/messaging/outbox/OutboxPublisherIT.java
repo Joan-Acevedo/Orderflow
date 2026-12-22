@@ -68,7 +68,8 @@ class OutboxPublisherIT extends AbstractIntegrationTest {
                 jdbc,
                 tx,
                 template,
-                new OutboxProperties(null, exchange, 100, Duration.ofSeconds(5), Duration.ofMinutes(5)));
+                new OutboxProperties(null, exchange, 100, Duration.ofSeconds(5), Duration.ofMinutes(5)),
+                OutboxTracing.NOOP);
     }
 
     @BeforeEach
@@ -112,8 +113,12 @@ class OutboxPublisherIT extends AbstractIntegrationTest {
         assertThat(recibido).isNotNull();
         // message_id AMQP = id CloudEvents: la clave de deduplicación del consumidor
         assertThat(recibido.getMessageProperties().getMessageId()).isEqualTo(envelope.id());
-        assertThat(recibido.getMessageProperties().getHeader("traceparent").toString())
-                .isEqualTo("00-abc-def-01");
+        // los headers guardados viajan con el mensaje. El contexto de traza no: lo restaura el
+        // publicador como padre de su span (OutboxTracePropagationIT, ADR-020)
+        assertThat(recibido.getMessageProperties().getHeader("correlationid").toString())
+                .isEqualTo(envelope.correlationId());
+        // el sobre trae un traceparent, pero no se usa para trazar, y sin trazado no hay otro que poner
+        assertThat(recibido.getMessageProperties().getHeaders()).doesNotContainKey("traceparent");
         // igualdad semántica: jsonb normaliza el texto (orden de claves) al guardarlo
         assertThat(EventJson.mapper().readTree(recibido.getBody()))
                 .isEqualTo(EventJson.mapper().readTree(EventJson.toJson(envelope)));

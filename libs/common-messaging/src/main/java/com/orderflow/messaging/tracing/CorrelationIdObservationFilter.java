@@ -10,8 +10,9 @@ import io.micrometer.observation.ObservationFilter;
 
 /**
  * Etiqueta los spans de envío y de consumo con la correlación de la saga (docs/PLAN.md §8.1,
- * ADR-019). Buscando {@code orderflow.correlation_id} en Jaeger salen todas las trazas de una orden,
- * también las que el outbox parte hasta la tarea 4.2.
+ * ADR-019). Buscando {@code orderflow.correlation_id} en Jaeger salen todas las trazas de una orden:
+ * la de la saga y, si venció, la del job de timeout (ADR-020). El span del outbox lleva la misma
+ * etiqueta, pero la pone {@code OutboxTracing}: no es una observación.
  *
  * <p>Se lee del header {@code correlationid}, que el {@code OutboxAppender} guarda con cada evento,
  * y no del sobre: el header está antes de parsear el cuerpo, así que también lo lleva el span de un

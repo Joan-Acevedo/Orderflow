@@ -1,6 +1,7 @@
 # ADR-019 — La traza cruza el broker en el header `traceparent` de AMQP, con Micrometer Tracing sobre OpenTelemetry y la instrumentación de Spring AMQP
 
-- **Estado:** Aceptada
+- **Estado:** Aceptada. La completa ADR-020 (tarea 4.2): el outbox ya no parte la traza, el
+  `traceparent` guardado deja de pisarse y el campo del sobre se queda como está.
 - **Fecha:** 2026-12-22
 - **Contexto del sprint:** S4, tarea 4.1 de `docs/PLAN.md` §10
 - **Requisitos que atiende:** RNF-07 (una traza que atraviesa HTTP → outbox → RabbitMQ → servicios)

@@ -54,8 +54,8 @@ public class CreateOrderService {
                         .toList(),
                 order.totalAmount(),
                 order.currency());
-        // correlationId null → este evento inicia la saga con su propio id; el traceparent
-        // se guarda al restaurar la traza en el Sprint 4 (tarea 4.2)
+        // correlationId null → este evento inicia la saga con su propio id. El contexto de traza no
+        // va en el sobre: lo guarda el OutboxAppender desde el span del POST (ADR-020)
         return EventEnvelope.of(SOURCE, "order/" + order.id(), data, null, null, null);
     }
 }

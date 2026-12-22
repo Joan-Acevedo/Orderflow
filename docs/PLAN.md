@@ -700,6 +700,15 @@ Piezas:
 - **La prueba.** `TracePropagationIT` (e2e-tests) comprueba que cada consumo del flujo feliz es hijo del envío de su mensaje, en los tres servicios. El harness apaga el envío OTLP, guarda los spans en memoria (`TrazasEnMemoria`) y fija el muestreo al 100 %. Los IT de cada servicio siguen sin trazado, que es lo que hace Boot en un `@SpringBootTest`.
 - **Límite hasta la 4.2.** El publicador del outbox no tiene span abierto, así que cada envío empieza una traza: una orden confirmada son la traza del POST y una por evento publicado, unidas solo por la correlación. Además, el `traceparent` que guarda `outbox_event.headers` se pisa al publicar. La 4.2 lo tiene que restaurar como padre del span de envío.
 
+**Cómo quedó en la 4.2 (ADR-020).**
+
+- **La pieza 3.** `OutboxAppender` guarda en `outbox_event.headers` el contexto del span activo con el `Propagator` de Micrometer: el del POST, el del consumo que produjo el evento o el del job de timeout. `OutboxPublisher` abre por cada fila un span `outbox publish <event_type>` con ese contexto como padre, y lo deja activo durante el envío y el publisher confirm. El span de envío de Spring AMQP cuelga de él. Una orden confirmada es una sola traza de 13 spans con raíz en `POST /api/v1/orders`.
+- **El tramo del outbox se ve.** El span cubre el confirm: si no llega, sale en rojo, y cada reintento es otro span bajo el mismo padre. Lleva `orderflow.correlation_id`, el id de la fila, el tipo de evento y el número de intento.
+- **Lo que no cambia.** Ni código ni configuración en los servicios: todo está en `common-messaging`, que expone la API de `micrometer-tracing`. Con el trazado apagado (los IT de cada servicio) Boot sigue dando el tracer, pero su propagador no escribe nada: no se guarda contexto. Los headers de traza guardados no se copian al mensaje: el `traceparent` del mensaje lo sigue escribiendo Spring AMQP. El campo `traceparent` del sobre no se usa para trazar y se decide en ADR-008.
+- **La traza nunca impide escribir ni publicar.** Si leer el contexto o abrir el span falla, la fila se guarda sin contexto o el span empieza una traza, con un WARN. Una fila con headers corruptos falla como cualquier otra, con backoff, sin deshacer el lote.
+- **La prueba.** `OutboxTracePropagationIT` (common-messaging) usa un tracer de OpenTelemetry real y la instrumentación de Spring AMQP. Comprueba el padre del span del outbox y del envío; la raíz cuando la fila no trae contexto o lo trae ilegible, aunque el hilo tenga otro span activo; el error y el reintento cuando el confirm no llega; que una fila con headers `null` no deshace el lote, y que el contexto guardado no se copia al mensaje. `TracePropagationIT` (e2e) comprueba además que la saga es una sola traza con raíz en el POST, y qué span cuelga de cuál en cada salto.
+- **Límites.** Una saga que vence es dos trazas: `order.timed_out` cuelga del job de timeout y no del POST, y un barrido mete en esa traza todas las órdenes que vence. El span del outbox empieza cuando su padre ya terminó. Una caída larga del broker deja una traza igual de larga.
+
 ### 8.2 Métricas (RNF-08)
 
 | Métrica | Tipo | Etiquetas |
@@ -913,7 +922,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-04 | S3 | `BrokerRestartChaosIT`. Se llamaba `BrokerRestartChaosTest`; es un test de integración y sigue la convención `*IT` |
 | RNF-05 | S4 | informe de k6 en `docs/` |
 | RNF-06 | S4 | informe de k6 (p95 del POST) |
-| RNF-07 | S4 | `TracePropagationIT` (e2e-tests) + captura de Jaeger en el README |
+| RNF-07 | S4 | `TracePropagationIT` (e2e-tests) + `OutboxTracePropagationIT` (common-messaging) + captura de Jaeger en el README |
 | RNF-08 | S4 | JSON del dashboard + captura de Grafana |
 | RNF-09 | S1 | `ContractComplianceTest` |
 | RNF-10 | S1–S3 | ausencia de H2 en el classpath (test de arquitectura) |

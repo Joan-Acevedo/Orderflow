@@ -14,7 +14,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *   <li>{@code type}: la routing key.
  *   <li>{@code correlationid}: id del primer evento de la saga, constante en toda ella.
  *   <li>{@code causationid}: id del evento que provocó este.
- *   <li>{@code traceparent}: contexto de traza W3C; lo restaura el publicador del outbox.
+ *   <li>{@code traceparent}: extensión de trazado de CloudEvents. No se usa para trazar: el contexto
+ *       lo guarda el outbox y viaja en el header {@code traceparent} de AMQP (ADR-019, ADR-020). Hoy
+ *       siempre es {@code null}. Si se quita o se le da un sentido, se decide con ADR-008.
  * </ul>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)

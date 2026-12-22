@@ -23,7 +23,7 @@ class OutboxPublisherSchedulerTest {
         private final AtomicInteger llamadas = new AtomicInteger();
 
         private PublicadorQueCuenta() {
-            super(null, null, null, propiedades());
+            super(null, null, null, propiedades(), OutboxTracing.NOOP);
         }
 
         @Override
@@ -67,7 +67,7 @@ class OutboxPublisherSchedulerTest {
     @Test
     void unFalloDelPublicador_noMataElHiloDelScheduler() {
         AtomicInteger intentos = new AtomicInteger();
-        OutboxPublisher explota = new OutboxPublisher(null, null, null, propiedades()) {
+        OutboxPublisher explota = new OutboxPublisher(null, null, null, propiedades(), OutboxTracing.NOOP) {
             @Override
             public int publishPendingBatch() {
                 intentos.incrementAndGet();
