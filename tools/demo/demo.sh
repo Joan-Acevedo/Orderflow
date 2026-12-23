@@ -11,6 +11,9 @@
 #   1. Feliz: la orden llega a CONFIRMED, y repetir el POST con la misma Idempotency-Key no crea otra.
 #   2. Tarjeta rechazada (importe en .13): compensación, CANCELLED(CARD_DECLINED) y el stock vuelve.
 #   3. Mensaje envenenado: un JSON roto va a la DLQ al primer intento, sin pasar por los escalones.
+#   4. Broker parado: el POST responde 201, el evento espera en el outbox y, al volver RabbitMQ, la
+#      orden se confirma sola. Para el broker unos 20 s: no se corre con k6 en marcha. Si la demo se
+#      corta (un paso que falla o Ctrl-C), vuelve a arrancarlo antes de salir.
 #
 # Cada corrida deja su mensaje envenenado en dos DLQ, que no tienen consumidor (ADR-012). La alerta
 # DeadLetterQueueBacklog salta a partir de la 11.ª corrida; `docker compose down -v` las vacía.
@@ -196,6 +199,44 @@ esperar_en_dlq() {
     ko "el mensaje $id no llegó a $cola en $3 s (último peek: HTTP $CODIGO)"
 }
 
+# metrica TEXTO NOMBRE: el valor de una serie en la exposición de Prometheus de un servicio
+metrica() {
+    local patron="(^|"$'\n'")$2(\\{[^}]*\\})? ([0-9.eE+-]+|NaN)"
+    if [[ $1 =~ $patron ]]; then
+        printf '%s' "${BASH_REMATCH[3]}"
+    fi
+}
+
+# esperar_outbox_pendiente ID PLAZO_S: el evento de la orden sigue sin publicar en outbox_event y
+# order-service lo cuenta en orderflow.outbox.pending, que muestrea la tabla cada 5 s (ADR-021).
+# Deja INTENTOS, PENDIENTES y LAG.
+esperar_outbox_pendiente() {
+    local id=$1 plazo_ms=$(($2 * 1000)) inicio
+    inicio="$(ahora_ms)"
+    while (($(ahora_ms) - inicio < plazo_ms)); do
+        INTENTOS="$(psql_en order_db "SELECT attempts FROM outbox_event WHERE aggregate_id = '$id' AND published_at IS NULL")"
+        [[ -n $INTENTOS ]] || ko "el evento de $id ya no está pendiente en outbox_event, con el broker parado"
+        pedir GET "$API/actuator/prometheus"
+        PENDIENTES="$(metrica "$CUERPO" orderflow_outbox_pending)"
+        LAG="$(metrica "$CUERPO" orderflow_outbox_lag_seconds)"
+        # NaN (muestra fallida o vieja) no cuenta: en aritmética de bash vale 0
+        if ((${PENDIENTES%%.*} >= 1)); then
+            return 0
+        fi
+        sleep 0.5
+    done
+    ko "order-service no contó el evento como pendiente en $2 s (orderflow_outbox_pending=${PENDIENTES:-?})"
+}
+
+# restaurar_broker: arranca RabbitMQ si el flujo 4 termina, falla o se interrumpe con él parado
+restaurar_broker() {
+    printf '\n'
+    paso "Arrancando RabbitMQ antes de salir"
+    if ! "${compose[@]}" up -d --wait rabbitmq >/dev/null 2>&1; then
+        ko "RabbitMQ no arrancó: docker compose -f infra/docker-compose.yml up -d --wait rabbitmq" || true
+    fi
+}
+
 # enlace_jaeger: la búsqueda de la traza de la saga por su correlationid, que viaja en cada evento
 enlace_jaeger() {
     local correlacion
@@ -287,6 +328,42 @@ flujo_envenenado() {
     done
 }
 
+flujo_broker_parado() {
+    local estado
+    paso "docker compose stop rabbitmq"
+    # Pase lo que pase a partir de aquí, el broker vuelve: al fallar un paso (EXIT) o con un Ctrl-C
+    trap 'restaurar_broker' EXIT
+    trap 'trap - EXIT; restaurar_broker; exit 130' INT TERM
+    "${compose[@]}" stop rabbitmq >/dev/null 2>&1
+    ok "broker parado"
+
+    paso "POST /api/v1/orders · SKU-003 × 1 a 12.50, con el broker parado"
+    crear_orden SKU-003 1 12.50 "demo-broker-$CORRIDA"
+    ok "201 · orden $ORDEN en $ESTADO: la orden y su evento se guardaron en la misma transacción"
+
+    paso "order.created.v1 espera en outbox_event (order_db) y order-service lo cuenta (plazo 20 s)"
+    esperar_outbox_pendiente "$ORDEN" 20
+    ok "pendiente: orderflow_outbox_pending=${PENDIENTES%%.*}, lag ${LAG%%.*} s"
+    # En la red del compose, un broker parado no rechaza la conexión: el nombre deja de resolver a un
+    # host vivo y el publicador espera a que conecte (hasta el timeout del cliente). Con un fallo
+    # rápido, la fila sumaría intentos con backoff 2^n s. En los dos casos, el evento no se pierde.
+    detalle "intentos de publicación registrados: $INTENTOS (el publicador espera la conexión)"
+    pedir GET "$API/api/v1/orders/$ORDEN"
+    estado="$(campo "$CUERPO" status)"
+    [[ $estado == PENDING ]] || ko "con el broker parado la orden debería seguir en PENDING, y está en ${estado:-? (HTTP $CODIGO)}"
+
+    paso "docker compose up -d --wait rabbitmq"
+    "${compose[@]}" up -d --wait rabbitmq >/dev/null 2>&1 || ko "RabbitMQ no volvió"
+    trap - EXIT INT TERM
+    ok "broker arriba"
+
+    paso "Nadie toca nada: el outbox publica solo y la saga sigue (plazo 120 s)"
+    esperar_estado "$ORDEN" CONFIRMED 120
+    ok "CONFIRMED $ESPERA_MS ms después de volver el broker"
+    timeline "$ORDEN"
+    enlace_jaeger
+}
+
 # --- pila y resumen -------------------------------------------------------------------------------
 
 preparar_pila() {
@@ -313,8 +390,9 @@ preparar_pila() {
     ok "pila sana: 4 servicios con su imagen, RabbitMQ, Postgres, Jaeger, Prometheus, Grafana y Mailpit"
 }
 
-FLUJOS=(flujo_feliz flujo_tarjeta_rechazada flujo_envenenado)
-NOMBRES=("Flujo feliz" "Tarjeta rechazada: compensación" "Mensaje envenenado: DLQ al primer intento")
+FLUJOS=(flujo_feliz flujo_tarjeta_rechazada flujo_envenenado flujo_broker_parado)
+NOMBRES=("Flujo feliz" "Tarjeta rechazada: compensación" "Mensaje envenenado: DLQ al primer intento"
+    "Broker parado: el outbox retiene el evento")
 
 main() {
     titulo "OrderFlow · demo contra las imágenes reales"
