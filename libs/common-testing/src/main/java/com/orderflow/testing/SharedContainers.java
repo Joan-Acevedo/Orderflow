@@ -1,8 +1,5 @@
 package com.orderflow.testing;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.ServerSocket;
 import java.util.List;
 
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -23,7 +20,9 @@ import org.testcontainers.containers.RabbitMQContainer;
  * contenedor (medido: 32854 → 32862 tras un stop/start), de modo que la aplicación bajo test
  * seguiría apuntando al puerto viejo y el "reinicio del broker" de {@link ContainerLifecycle}
  * sería en realidad un broker inalcanzable. Con el puerto fijado en el HostConfig, el ciclo
- * stop/start lo conserva y la reconexión ocurre de verdad.
+ * stop/start lo conserva y la reconexión ocurre de verdad. Los números los elige
+ * {@link PuertosLibres}, por debajo del rango del que Docker reparte sus puertos dinámicos: allí
+ * dentro, Docker podía dárselos a otro contenedor antes del arranque.
  *
  * <p>Vive aparte de {@link AbstractIntegrationTest} porque hay dos clases de consumidor y solo
  * uno de ellos es un test de Spring: los tests por servicio heredan de aquella y dejan que
@@ -44,14 +43,15 @@ public final class SharedContainers {
     public static final int RABBITMQ_PROMETHEUS_PORT = 15692;
 
     static {
-        POSTGRES.setPortBindings(List.of(puertoLibre() + ":5432"));
+        List<Integer> puertos = PuertosLibres.elegir(4);
+        POSTGRES.setPortBindings(List.of(puertos.get(0) + ":5432"));
         // El plugin de Prometheus viene activo en la imagen; su puerto no lo expone RabbitMQContainer.
         // Lo lee MetricsContractIT (e2e-tests), que cruza el dashboard con lo que el broker publica.
         RABBITMQ.addExposedPorts(RABBITMQ_PROMETHEUS_PORT);
         // se fijan TODOS los puertos que se usan: si uno quedara dinámico, getMappedPort devolvería
         // el valor cacheado antes del reinicio y apuntaría a la nada
         RABBITMQ.setPortBindings(List.of(
-                puertoLibre() + ":5672", puertoLibre() + ":15672", puertoLibre() + ":" + RABBITMQ_PROMETHEUS_PORT));
+                puertos.get(1) + ":5672", puertos.get(2) + ":15672", puertos.get(3) + ":" + RABBITMQ_PROMETHEUS_PORT));
         POSTGRES.start();
         RABBITMQ.start();
     }
@@ -75,18 +75,5 @@ public final class SharedContainers {
      */
     public static String jdbcUrlOf(String database) {
         return "jdbc:postgresql://%s:%d/%s".formatted(POSTGRES.getHost(), POSTGRES.getFirstMappedPort(), database);
-    }
-
-    /**
-     * Puerto libre del sistema. Hay una ventana de carrera entre cerrar el socket y que Docker
-     * lo tome; es la técnica estándar y en la práctica no falla porque el kernel no reasigna
-     * un puerto recién liberado de inmediato.
-     */
-    private static int puertoLibre() {
-        try (ServerSocket socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
-        } catch (IOException e) {
-            throw new UncheckedIOException("No hay puertos libres para los contenedores de test", e);
-        }
     }
 }
