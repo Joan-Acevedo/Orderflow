@@ -136,7 +136,10 @@ cuatro servicios, incluido `payment-service`, que lo excluye a propósito (ADR-0
   cuando el outbox guarde y restaure el contexto, o si se quita del contrato con una `.v2` (ADR-008).
 - **Si la 4.5 mide que el trazado pesa en el p95 del POST.** Entonces toca bajar el muestreo. El
   flag de muestreado viaja en el `traceparent`, así que los consumidores respetan la decisión del
-  productor.
+  productor. *(La 4.5 lo midió a 500 órdenes/min: 12,7 ms con el muestreo al 100 % y 12,6 ms al 0 %.
+  En el POST no pesa, y la demo sigue al 100 %. En la saga confirmada sí: media de 0,465 s frente a
+  0,400 s y p95 de 0,63 s frente a 0,55 s, unos 65 ms más. Fuera de la demo, es otro motivo para
+  bajar el muestreo: `docs/carga-k6.md`, ADR-023.)*
 - **Cuando haga falta ver Postgres dentro de la traza**: `datasource-micrometer` añade los spans de
   JDBC sin tocar este diseño.
 - **Si el sistema se despliega con un colector OTLP por gRPC**: hay que añadir un emisor de gRPC, o
