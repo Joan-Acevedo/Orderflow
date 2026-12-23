@@ -1,12 +1,68 @@
-# Configuración local por defecto. El consumidor de order.* y su bloque de RabbitMQ (con
-# observation-enabled en el template y en el listener, como los otros tres) llegan con la tarea 4.4.
+# Configuración local por defecto. Credenciales SIEMPRE por variable de entorno
+# (invariante 9); los defaults coinciden con infra/docker-compose.yml para desarrollo.
+server:
+  # Solo sirve actuator, para Prometheus (ADR-021). Junto al 8181–8183 de los otros tres: el
+  # Prometheus del compose lo busca ahí
+  port: ${NOTIFICATION_SERVICE_PORT:8184}
+
 spring:
   application:
-    # Es el service.name de sus spans en Jaeger
+    # Es el service.name de sus spans en Jaeger y la etiqueta `service` de sus métricas
     name: notification-service
+  autoconfigure:
+    # No publica eventos (ADR-022), así que no tiene tabla outbox_event. Sin esto, el muestreo de las
+    # métricas del outbox (ADR-021) la consultaría cada 5 s y sus gauges valdrían NaN para siempre.
+    exclude:
+      - com.orderflow.messaging.OutboxAutoConfiguration
+      - com.orderflow.messaging.OutboxMetricsAutoConfiguration
+  datasource:
+    url: ${NOTIFICATION_DB_URL:jdbc:postgresql://localhost:5433/notification_db}
+    username: ${NOTIFICATION_DB_USER:notification_user}
+    password: ${NOTIFICATION_DB_PASSWORD:notification-local}
+  rabbitmq:
+    host: ${ORDERFLOW_RABBITMQ_HOST:localhost}
+    port: ${ORDERFLOW_RABBITMQ_PORT:5672}
+    username: ${ORDERFLOW_RABBITMQ_USER:orderflow}
+    password: ${ORDERFLOW_RABBITMQ_PASS:orderflow-local}
+    # Las copias a los escalones de retry y a la DLQ se publican con confirm (ConfirmedPublisher)
+    publisher-confirm-type: simple
+    # Traza distribuida (tarea 4.1, ADR-019). Las copias de retry y DLQ salen con su span de envío
+    template:
+      observation-enabled: true
+    listener:
+      simple:
+        # Invariante 3. El ack se hace cuando la transacción ya comiteó, nunca antes.
+        acknowledge-mode: manual
+        prefetch: 10
+        concurrency: 2
+        max-concurrency: 8
+        # Un reject NO vuelve a la cola: con una excepción persistente sería un bucle
+        # infinito a máxima velocidad. Sale al DLX declarado en los argumentos de la cola.
+        default-requeue-rejected: false
+        # El span de consumo nace como hijo del que trae el header `traceparent` (ADR-019)
+        observation-enabled: true
+  # SMTP (ADR-022): el Mailpit del compose en local. El envío ocurre con la transacción del
+  # consumidor abierta, así que un servidor colgado no puede retener el hilo ni la conexión del pool
+  # más de lo que marcan estos tres timeouts.
+  mail:
+    host: ${ORDERFLOW_SMTP_HOST:localhost}
+    port: ${ORDERFLOW_SMTP_PORT:1025}
+    properties:
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
 
-# Traza distribuida (tarea 4.1, ADR-019): Micrometer Tracing → OTLP → Jaeger del compose.
+# Métricas (tarea 4.3, ADR-021): Prometheus raspa /actuator/prometheus. Traza distribuida (tarea 4.1,
+# ADR-019): Micrometer Tracing → OTLP → Jaeger del compose.
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      # Todas las métricas llevan el servicio que las emite (docs/PLAN.md §8.2)
+      service: ${spring.application.name}
   tracing:
     sampling:
       # Boot muestrea el 10 % por defecto y la saga de una orden saldría a trozos. Fuera de la
@@ -16,3 +72,10 @@ management:
     tracing:
       # OTLP por HTTP: el exportador usa el cliente del JDK, que no habla gRPC (ADR-019)
       endpoint: ${ORDERFLOW_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+
+# A quién y desde dónde se avisa (ADR-022). Los eventos no traen datos de contacto: todos los avisos
+# van al mismo buzón, con el orderId en el asunto.
+orderflow:
+  notification:
+    from: ${ORDERFLOW_NOTIFICATION_FROM:orderflow@orderflow.test}
+    to: ${ORDERFLOW_NOTIFICATION_TO:customers@orderflow.test}

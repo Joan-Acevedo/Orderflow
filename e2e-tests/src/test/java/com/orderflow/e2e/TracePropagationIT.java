@@ -30,7 +30,7 @@ import io.opentelemetry.sdk.trace.data.SpanData;
  *       quien escribió la fila: el POST o el consumo que produjo el evento.
  * </ul>
  *
- * <p>Corre contra la configuración real de los tres servicios, así que falla si a uno le falta
+ * <p>Corre contra la configuración real de los cuatro servicios, así que falla si a uno le falta
  * {@code observation-enabled} en el template (el mensaje sale sin {@code traceparent} y el consumo
  * empieza una traza propia) o en el listener (no hay span de consumo). También falla si los spans
  * dejan de llevar la correlación con la que aquí se buscan. El muestreo no lo vigila: el harness lo
@@ -77,7 +77,10 @@ class TracePropagationIT {
                                 "order-service[order.created.v1] -> inventory-service[q.inventory.order-created]",
                                 "inventory-service[inventory.reserved.v1] -> payment-service[q.payment.inventory-reserved]",
                                 "inventory-service[inventory.reserved.v1] -> order-service[q.order.saga]",
-                                "payment-service[payment.succeeded.v1] -> order-service[q.order.saga]"));
+                                "payment-service[payment.succeeded.v1] -> order-service[q.order.saga]",
+                                // el fan-out a notification-service (tarea 4.4) cuelga de los mismos envíos
+                                "order-service[order.created.v1] -> notification-service[q.notification.order]",
+                                "order-service[order.confirmed.v1] -> notification-service[q.notification.order]"));
     }
 
     @Test

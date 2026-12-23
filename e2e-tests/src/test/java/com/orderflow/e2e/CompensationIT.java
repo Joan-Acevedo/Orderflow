@@ -75,6 +75,10 @@ class CompensationIT {
         JsonNode cancelado = saga.esperarPublicado(orderId, OrderCancelledV1.TYPE);
         assertThat(cancelado.get("data").get("reason").asText()).isEqualTo("CARD_DECLINED");
 
+        // Y llega al cliente (RF-13): el motivo atraviesa también notification-service
+        Map<String, String> avisos = saga.esperarAvisos(orderId, "received", "cancelled");
+        assertThat(avisos.get("Order " + orderId + " cancelled")).contains("Reason: CARD_DECLINED");
+
         // Un rechazo de tarjeta es un desenlace de negocio, no un fallo de mensajería
         assertThat(saga.profundidadDeLasDlq())
                 .as("ningún mensaje de la compensación acabó en una DLQ")

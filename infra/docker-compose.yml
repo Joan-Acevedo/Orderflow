@@ -79,6 +79,23 @@ services:
       retries: 10
       start_period: 10s
 
+  # SMTP de pruebas (tarea 4.4, ADR-022): notification-service manda aquí sus avisos y la interfaz
+  # web los enseña. Sustituye a MailHog, que ya no se mantiene. Misma imagen que los tests
+  # (SharedMailpit), pero sin modo chaos: aquí ningún envío falla a propósito.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    container_name: orderflow-mailpit
+    ports:
+      - "127.0.0.1:${ORDERFLOW_SMTP_PORT:-1025}:1025" # SMTP
+      - "127.0.0.1:${ORDERFLOW_MAILPIT_UI_PORT:-8025}:8025" # UI y API HTTP
+    healthcheck:
+      # El binario trae su propia comprobación; es la que usa la imagen, con el ritmo de las demás
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
   # Métricas (tarea 4.3, docs/PLAN.md §8.2, ADR-021). Raspa el actuator de los servicios, que corren
   # en el host hasta la 4.6, y el plugin de RabbitMQ. Las reglas de alerta y su config se montan del
   # repo; PrometheusRulesIT (e2e-tests) las valida con la misma imagen.

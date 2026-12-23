@@ -1,6 +1,6 @@
 # Prometheus de OrderFlow (tarea 4.3, docs/PLAN.md §8.2, ADR-021).
 #
-# Raspa el actuator de los tres servicios de la saga y el plugin de Prometheus de RabbitMQ, y evalúa
+# Raspa el actuator de los cuatro servicios y el plugin de Prometheus de RabbitMQ, y evalúa
 # la alerta de DLQ de rules/. Lo valida PrometheusRulesIT (e2e-tests) con `promtool check config`.
 
 global:
@@ -25,6 +25,7 @@ scrape_configs:
           - host.docker.internal:8181 # order-service
           - host.docker.internal:8182 # inventory-service
           - host.docker.internal:8183 # payment-service
+          - host.docker.internal:8184 # notification-service (tarea 4.4)
 
   # `/metrics/per-object` y no `/metrics`: este último suma todas las colas y no trae la etiqueta
   # `queue`, y sin ella no hay profundidad por cola ni alerta por DLQ.

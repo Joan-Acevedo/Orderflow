@@ -73,6 +73,11 @@ class HappyPathIT {
                 .as("el importe llegó intacto del POST al gateway, pasando por inventario")
                 .isEqualByComparingTo(TOTAL);
 
+        // El fan-out (RF-13): notification-service avisa de la entrada y de la confirmación sin que
+        // ningún productor sepa que existe, y con el importe que salió del POST
+        Map<String, String> avisos = saga.esperarAvisos(orderId, "received", "confirmed");
+        assertThat(avisos.get("Order " + orderId + " received")).contains("Total: 43.00 EUR");
+
         // Contra la línea base, no contra cero: las colas son durables y compartidas por toda la
         // JVM, y el Sprint 3 traerá tests que mandan mensajes a la DLQ a propósito. Exigir cero
         // haría que este test pasara o fallara según el orden en que JUnit ejecute las clases.
@@ -120,6 +125,8 @@ class HappyPathIT {
         assertThat(puedeConectarse(pila.inventoryDb(), "e2e_payment")).isFalse();
         assertThat(puedeConectarse(pila.paymentDb(), "e2e_order")).isFalse();
         assertThat(puedeConectarse(pila.orderDb(), "e2e_inventory")).isFalse();
+        assertThat(puedeConectarse(pila.notificationDb(), "e2e_order")).isFalse();
+        assertThat(puedeConectarse(pila.orderDb(), "e2e_notification")).isFalse();
         // Y el control positivo: si nadie pudiera conectarse a nada, lo de arriba pasaría igual
         // y no querría decir nada.
         assertThat(puedeConectarse(pila.orderDb(), "e2e_order")).isTrue();
