@@ -10,8 +10,8 @@
 # Repone el stock de SKU-LOAD, lanza k6 y deja el resumen en tools/k6/results/<fecha>-<etiqueta>.txt
 # y .json. Sale con el código de k6: 0 si se cumplieron todos los umbrales.
 #
-# Variables opcionales, para pruebas de humo: RATE, WARMUP, DURATION y DRAIN_TIMEOUT (ver
-# create-orders.js); ORDERFLOW_LOAD_STOCK (20000 por defecto, unas tres corridas completas).
+# Variables opcionales, para pruebas de humo: ORDERFLOW_LOAD_RATE, _WARMUP, _DURATION y
+# _DRAIN_TIMEOUT (ver create-orders.js); ORDERFLOW_LOAD_STOCK (20000 por defecto, unas tres corridas completas).
 set -euo pipefail
 # Git Bash en Windows convierte /scripts/... en una ruta de Windows antes de pasársela a docker
 export MSYS_NO_PATHCONV=1

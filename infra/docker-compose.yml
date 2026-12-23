@@ -168,10 +168,10 @@ services:
       ORDERFLOW_BASE_URL: ${ORDERFLOW_BASE_URL:-http://host.docker.internal:8181}
       ORDERFLOW_PROMETHEUS_URL: http://prometheus:9090
       # Solo para pruebas de humo; vacías, el script usa los valores de la corrida del informe
-      RATE: ${RATE:-}
-      WARMUP: ${WARMUP:-}
-      DURATION: ${DURATION:-}
-      DRAIN_TIMEOUT: ${DRAIN_TIMEOUT:-}
+      ORDERFLOW_LOAD_RATE: ${ORDERFLOW_LOAD_RATE:-}
+      ORDERFLOW_LOAD_WARMUP: ${ORDERFLOW_LOAD_WARMUP:-}
+      ORDERFLOW_LOAD_DURATION: ${ORDERFLOW_LOAD_DURATION:-}
+      ORDERFLOW_LOAD_DRAIN_TIMEOUT: ${ORDERFLOW_LOAD_DRAIN_TIMEOUT:-}
     volumes:
       - ../tools/k6:/scripts:ro
       - ../tools/k6/results:/results

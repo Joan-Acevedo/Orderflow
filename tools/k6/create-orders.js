@@ -3,12 +3,13 @@
 //
 //   tools/k6/run.sh <etiqueta>          (repone el stock de SKU-LOAD y lanza este script)
 //
-// Variables (los defaults son la corrida del informe; cambiarlas es para pruebas de humo):
-//   ORDERFLOW_BASE_URL        order-service      (http://host.docker.internal:8181)
-//   ORDERFLOW_PROMETHEUS_URL  Prometheus         (http://prometheus:9090)
-//   RATE                      órdenes por minuto (500)
-//   WARMUP / DURATION         calentamiento y fase sostenida (1m / 10m)
-//   DRAIN_TIMEOUT             espera máxima a que la saga cierre tras el último POST (3m)
+// Variables (los defaults son la corrida del informe; cambiarlas es para pruebas de humo, y setup()
+// escribe la configuración efectiva al principio del resumen):
+//   ORDERFLOW_BASE_URL                       order-service      (http://host.docker.internal:8181)
+//   ORDERFLOW_PROMETHEUS_URL                 Prometheus         (http://prometheus:9090)
+//   ORDERFLOW_LOAD_RATE                      órdenes por minuto (500)
+//   ORDERFLOW_LOAD_WARMUP / _DURATION        calentamiento y fase sostenida (1m / 10m)
+//   ORDERFLOW_LOAD_DRAIN_TIMEOUT             espera máxima a que la saga cierre tras el último POST (3m)
 // Los umbrales no se configuran: una corrida que los afloja ya no mide RNF-05 ni RNF-06.
 import http from 'k6/http';
 import { check, sleep } from 'k6';
@@ -18,10 +19,16 @@ import { Counter, Gauge } from 'k6/metrics';
 import { sampleTime, scalar, scalarOrZero } from './prometheus.js';
 
 const BASE_URL = __ENV.ORDERFLOW_BASE_URL || 'http://host.docker.internal:8181';
-const RATE = Number(__ENV.RATE || 500);
-const WARMUP = __ENV.WARMUP || '1m';
-const DURATION = __ENV.DURATION || '10m';
-const DRAIN_TIMEOUT_S = seconds(__ENV.DRAIN_TIMEOUT || '3m');
+// Con prefijo: un RATE o un DURATION que el shell tuviera para otra cosa cambiaría la corrida sin dejar rastro
+const RATE = Number(__ENV.ORDERFLOW_LOAD_RATE || 500);
+const WARMUP = __ENV.ORDERFLOW_LOAD_WARMUP || '1m';
+const DURATION = __ENV.ORDERFLOW_LOAD_DURATION || '10m';
+const DRAIN_TIMEOUT_S = seconds(__ENV.ORDERFLOW_LOAD_DRAIN_TIMEOUT || '3m');
+
+// Tras el último POST, la saga sana cierra en lo que tarda un scrape fresco y una vuelta de sondeo
+// (unos 10 s). Una saga más lenta que la llegada acumula cola y tarda más en vaciarla: a 500/min
+// durante 11 min, 30 s caza un déficit de más de un ~4 % (ADR-023)
+const DRAIN_MAX_S = 30;
 
 // El stock lo repone run.sh: los SKU de demo se agotarían en medio minuto (ADR-023)
 const SKU = 'SKU-LOAD';
@@ -31,8 +38,9 @@ const PRECIOS_COBRADOS = [19.9, 24.5, 42.0, 7.25, 63.4];
 const PRECIO_RECHAZADO = 10.13;
 const UNA_DE_CADA = 20;
 
-// Lo que mide teardown() en Prometheus. Las cuatro primeras tienen umbral; las demás son para el informe
+// Lo que mide teardown() en Prometheus. Las cinco primeras tienen umbral; las demás son para el informe
 const sagaUnfinished = new Gauge('saga_unfinished');
+const sagaDrain = new Gauge('saga_drain_seconds');
 const sagaTimeouts = new Counter('saga_timeouts');
 const sagaOutOfStock = new Counter('saga_out_of_stock');
 const dlqMessages = new Counter('dlq_messages');
@@ -71,6 +79,7 @@ export const options = {
         'http_req_failed{scenario:sustained}': ['rate<0.01'],
         'dropped_iterations{scenario:sustained}': ['count==0'],
         saga_unfinished: ['value==0'],
+        saga_drain_seconds: [`value<${DRAIN_MAX_S}`],
         saga_timeouts: ['count==0'],
         saga_out_of_stock: ['count==0'],
         dlq_messages: ['count==0'],
@@ -85,9 +94,17 @@ export function setup() {
     if (arriba < 4) {
         exec.test.abort(`Prometheus ve ${arriba} de los 4 servicios arriba: arranca los que faltan`);
     }
+    console.log(
+        `config: ${RATE} órdenes/min, calentamiento ${WARMUP}, sostenido ${DURATION}, ` +
+            `espera de cierre ${DRAIN_TIMEOUT_S} s, contra ${BASE_URL}`,
+    );
     // Que no haya órdenes abiertas lo comprueba run.sh en order_db. Aquí no se puede: los contadores son
     // del proceso, y una orden de antes de arrancar order-service que cierra después deja "creadas -
     // cerradas" desviado para siempre, sin ninguna orden abierta (ADR-023).
+    // Los contadores de partida salen de un scrape posterior a ese SELECT: con uno anterior, una orden
+    // que cerrara entre los dos contaría como cerrada en esta corrida.
+    const desde = Date.now() / 1000;
+    esperar(() => sampleTime('orderflow_orders_total') > desde, 30, 'un scrape de order-service al empezar');
     return { startedAt: Date.now(), ...contadores() };
 }
 
@@ -118,10 +135,13 @@ export function teardown(inicio) {
         sleep(5);
         fin = contadores();
     }
+    // Si se agotó la espera, vale el plazo entero y también falla saga_unfinished
+    const cierre = Date.now() / 1000 - desde;
 
     const creadas = fin.created - inicio.created;
     const sinCerrar = creadas - (fin.terminal - inicio.terminal);
     sagaUnfinished.add(sinCerrar);
+    sagaDrain.add(cierre);
     sagaTimeouts.add(fin.timeouts - inicio.timeouts);
     sagaOutOfStock.add(fin.outOfStock - inicio.outOfStock);
     dlqMessages.add(fin.dlq - inicio.dlq);
@@ -138,9 +158,7 @@ export function teardown(inicio) {
     informe(outboxLagMax, `max_over_time(max(orderflow_outbox_lag_seconds)[${ventana}:5s])`);
     informe(queueDepthMax, `max_over_time(max(rabbitmq_queue_messages_ready{queue=~"q[.][^.]+[.][^.]+"})[${ventana}:5s])`);
 
-    console.log(
-        `saga: ${creadas} creadas, ${sinCerrar} sin cerrar tras ${Math.round(Date.now() / 1000 - desde)} s de espera`,
-    );
+    console.log(`saga: ${creadas} creadas, ${sinCerrar} sin cerrar, cerró ${Math.round(cierre)} s tras el último POST`);
 }
 
 function contadores() {

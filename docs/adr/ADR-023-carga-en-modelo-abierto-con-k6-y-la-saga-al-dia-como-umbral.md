@@ -43,10 +43,24 @@ cualquiera de esto:
 - k6 no consigue lanzar alguna orden a su hora (`dropped_iterations` mayor que 0).
 
 **La corrida también falla si la saga no se pone al día.** `tools/k6/run.sh` no lanza k6 si queda
-alguna orden sin cerrar en `order_db`. El script lee los contadores de Prometheus al empezar y,
-al terminar, espera hasta 3 min a que todas las órdenes creadas lleguen a un estado terminal. Falla si alguna se cerró por `SAGA_TIMEOUT`
-o `OUT_OF_STOCK`, o si quedó algún mensaje en una DLQ. El p95 de la saga, el lag máximo del outbox
-y la cola de trabajo más profunda salen en el resumen sin umbral: son para el informe.
+alguna orden sin cerrar en `order_db`. El script lee los contadores de Prometheus al empezar, de un
+scrape posterior a esa comprobación. Al terminar, espera hasta 3 min a que todas las órdenes
+creadas lleguen a un estado terminal. La corrida falla en cualquiera de estos casos:
+
+- **la saga tarda 30 s o más en cerrar tras el último POST;**
+- alguna orden se cerró por `SAGA_TIMEOUT` o `OUT_OF_STOCK`;
+- llegó algún mensaje a una DLQ.
+
+El p95 de la saga, el lag máximo del outbox y la cola de trabajo más profunda salen en el resumen
+sin umbral: son para el informe.
+
+**El umbral de cierre no estaba en la primera versión.** La revisión de la rama mostró que sin él
+pasaba en verde una saga más lenta que la llegada. Bastaba con que la cola acumulada no llevara
+ninguna orden a vencer (2 min) y se vaciara en menos de 3 min. Se reprodujo con payment-service a
+unas 0,67 órdenes/s frente a 1/s: código 0, con 70 s de cierre y la saga con un p95 de 61 s. Una
+saga sana cierra en lo que tarda un scrape fresco y una vuelta de sondeo, unos 10 s. Una que se
+queda corta acumula cola durante toda la corrida y tarda más en vaciarla. A 500 órdenes/min
+durante 11 min, 30 s caza cualquier déficit por encima de un ~4 %.
 
 El resto:
 
@@ -107,6 +121,9 @@ inventario, y crear una solo para la carga sería código de producción al serv
 
 **Negativas**
 
+- **El umbral de cierre no ve un déficit de menos de un ~4 %.** Esa cola tarda menos de 30 s en
+  vaciarse al final de una corrida de 11 min. Tampoco ve uno que solo aparezca después de los
+  10 min: eso es una corrida de remojo.
 - **La comprobación de la saga depende de contadores de proceso.** Si order-service se reinicia
   durante la corrida, sus contadores vuelven a 0 y la comprobación falla: la corrida falla aunque
   el sistema aguante, nunca pasa sin que aguante. Los contadores tampoco ven las órdenes creadas

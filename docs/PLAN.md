@@ -742,18 +742,26 @@ No se persigue el 100 %: la configuración de Spring y los DTOs no aportan valor
 - **Cuándo falla.** En la fase sostenida, con un p95 del POST de 200 ms o más, más de un 1 % de
   errores o alguna orden que k6 no pudo lanzar a su hora. También si la saga no se pone al día: al
   terminar, `teardown()` espera a un scrape posterior al último POST y a que Prometheus cuente
-  cerradas todas las órdenes creadas. Falla con cualquier `SAGA_TIMEOUT`, `OUT_OF_STOCK` o mensaje a
-  la DLQ.
+  cerradas todas las órdenes creadas. Falla si eso tarda 30 s o más, o con cualquier `SAGA_TIMEOUT`,
+  `OUT_OF_STOCK` o mensaje a la DLQ. El umbral de los 30 s lo añadió la revisión de la rama: sin él,
+  una saga más lenta que la llegada pasaba en verde mientras ninguna orden llegara a vencer.
 - **El lanzador.** `tools/k6/run.sh <etiqueta>` no lanza k6 si queda alguna orden abierta en
   `order_db`. Antes de cada corrida repone el stock de `SKU-LOAD` y deja el resumen en
   `tools/k6/results/`, ignorado por git. La precondición iba a ser de contadores de Prometheus: la
   primera prueba de humo vio una orden anterior al arranque que el timeout venció durante la
   corrida, y los contadores no la cuentan como creada.
 - **Los resultados** están en `docs/carga-k6.md`. Con el trazado al 100 %, el p95 del POST fue de
-  12,7 ms, sin errores ni órdenes sin lanzar, y las 5249 órdenes estaban cerradas 6 s después del
-  último POST. Con el trazado al 0 %, el p95 fue de 12,6 ms.
-- **Lo que se comprobó que falla.** Con payment-service parado a mitad de corrida, k6 sale con 99.
-  Con órdenes abiertas, `run.sh` sale con 3 sin lanzar k6.
+  12,7 ms, sin errores ni órdenes sin lanzar, y las 5249 órdenes estaban cerradas como mucho 6 s
+  después del último POST. Con el trazado al 0 %, el p95 del POST fue de 12,6 ms. El trazado no pesa
+  en el POST, pero añade unos 65 ms a la saga confirmada: media de 0,465 s frente a 0,400 s.
+- **Lo que se comprobó que falla.**
+  - Con payment-service parado a mitad de corrida, k6 sale con 99.
+  - Con una saga más lenta que la llegada (payment-service con un consumidor y 1,5 s por cobro), sale
+    con 99 por el umbral de cierre (70 s).
+  - Con órdenes abiertas, `run.sh` sale con 3 sin lanzar k6.
+- **Las variables de las pruebas de humo** llevan el prefijo `ORDERFLOW_LOAD_`, y `setup()` escribe la
+  configuración efectiva al principio del resumen. Así un `RATE` que el shell tuviera para otra cosa
+  no cambia la corrida.
 - **Límites.** No corre en CI: dura unos 12 min y los servicios no tienen imagen hasta la 4.6. Los
   números son de un portátil. La mezcla no ejercita reintentos ni el circuit breaker.
 
