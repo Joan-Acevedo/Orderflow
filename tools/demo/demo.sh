@@ -15,7 +15,8 @@
 #      orden se confirma sola. Para el broker unos 20 s: no se corre con k6 en marcha. Si la demo se
 #      corta (un paso que falla o Ctrl-C), vuelve a arrancarlo antes de salir.
 #
-# Cada corrida deja su mensaje envenenado en dos DLQ, que no tienen consumidor (ADR-012). La alerta
+# Las órdenes piden SKU-DEMO, que se repone a 1000 unidades antes de cada corrida. Cada corrida deja
+# su mensaje envenenado en dos DLQ, que no tienen consumidor (ADR-012). La alerta
 # DeadLetterQueueBacklog salta a partir de la 11.ª corrida; `docker compose down -v` las vacía.
 #
 # Sale con 0 si todos llegan, con 1 si alguno no, y con 2 si la pila no levanta. También es el smoke
@@ -35,7 +36,7 @@ set -euo pipefail
 # Git Bash en Windows convierte las rutas que empiezan por / antes de pasárselas a docker
 export MSYS_NO_PATHCONV=1
 
-cd "$(dirname "$0")/../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 compose=(docker compose -f infra/docker-compose.yml)
 API="http://localhost:${ORDERFLOW_ORDER_PORT:-8181}"
 MAILPIT="http://localhost:${ORDERFLOW_MAILPIT_UI_PORT:-8025}"
@@ -46,6 +47,9 @@ RABBIT_CREDENCIALES="${ORDERFLOW_RABBITMQ_USER:-orderflow}:${ORDERFLOW_RABBITMQ_
 # Las claves de idempotencia y los ids de mensaje llevan la corrida: dos corridas no chocan
 CORRIDA="$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM"
 CLIENTE="c0ffee00-0000-4000-8000-000000000001"
+# Todas las órdenes de la demo piden este SKU, que el preflight repone en cada corrida
+SKU="SKU-DEMO"
+STOCK_DEMO=1000
 
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
     NEGRITA=$'\e[1m' VERDE=$'\e[32m' ROJO=$'\e[31m' GRIS=$'\e[90m' NORMAL=$'\e[0m'
@@ -106,7 +110,12 @@ campo_num() {
     fi
 }
 
-ahora_ms() { date +%s%3N; }
+# Milisegundos desde epoch. El date de BSD (macOS) no entiende %N: ahí la cuenta va en segundos
+if [[ "$(date +%3N 2>/dev/null)" =~ ^[0-9]{3}$ ]]; then
+    ahora_ms() { date +%s%3N; }
+else
+    ahora_ms() { printf '%s000' "$(date +%s)"; }
+fi
 
 # --- la orden -------------------------------------------------------------------------------------
 
@@ -132,6 +141,12 @@ esperar_estado() {
         if [[ $estado == "$esperado" ]]; then
             ESPERA_MS=$(($(ahora_ms) - inicio))
             return 0
+        fi
+        # Un estado terminal no cambia: esperar el resto del plazo no aporta nada
+        if [[ $estado == CONFIRMED || $estado == CANCELLED ]]; then
+            TIMELINE=''
+            timeline "$id" || true
+            ko "la orden terminó en $estado (motivo: $(campo "$TIMELINE" reason)) y se esperaba $esperado"
         fi
         sleep 0.5
     done
@@ -250,13 +265,13 @@ enlace_jaeger() {
 
 flujo_feliz() {
     local clave="demo-feliz-$CORRIDA" primera
-    paso "POST /api/v1/orders · SKU-001 × 1 a 25.00 · Idempotency-Key $clave"
-    crear_orden SKU-001 1 25.00 "$clave"
+    paso "POST /api/v1/orders · $SKU × 1 a 25.00 · Idempotency-Key $clave"
+    crear_orden "$SKU" 1 25.00 "$clave"
     primera="$ORDEN"
     ok "201 · orden $ORDEN en $ESTADO"
 
     paso "El mismo POST otra vez, con la misma clave"
-    crear_orden SKU-001 1 25.00 "$clave"
+    crear_orden "$SKU" 1 25.00 "$clave"
     [[ $ORDEN == "$primera" ]] || ko "la repetición creó otra orden: $ORDEN"
     ok "la misma orden: la clave de idempotencia no crea una segunda (RF-06)"
 
@@ -273,11 +288,11 @@ flujo_feliz() {
 
 flujo_tarjeta_rechazada() {
     local antes despues motivo='"reason"[[:space:]]*:[[:space:]]*"CARD_DECLINED"'
-    antes="$(stock_de SKU-002)"
-    [[ -n $antes ]] || ko "SKU-002 no está en inventory_db: lo siembra V4__seed_stock_demo.sql"
-    paso "Stock de SKU-002 antes: $antes"
-    paso "POST /api/v1/orders · SKU-002 × 1 a 19.13 · el simulador rechaza los importes en .13"
-    crear_orden SKU-002 1 19.13 "demo-rechazo-$CORRIDA"
+    antes="$(stock_de "$SKU")"
+    [[ -n $antes ]] || ko "$SKU no está en inventory_db: lo repone el preflight"
+    paso "Stock de $SKU antes: $antes"
+    paso "POST /api/v1/orders · $SKU × 1 a 19.13 · el simulador rechaza los importes en .13"
+    crear_orden "$SKU" 1 19.13 "demo-rechazo-$CORRIDA"
     ok "201 · orden $ORDEN en $ESTADO"
 
     paso "inventory reserva, payment rechaza, inventory devuelve el stock (plazo 30 s)"
@@ -290,9 +305,9 @@ flujo_tarjeta_rechazada() {
     [[ $TIMELINE =~ $motivo ]] || ko "el timeline no trae el motivo CARD_DECLINED"
     ok "compensada: CARD_DECLINED y la reserva liberada (inventory.released.v1)"
 
-    despues="$(stock_de SKU-002)"
-    [[ $despues == "$antes" ]] || ko "el stock de SKU-002 no volvió: antes $antes, después $despues"
-    ok "Stock de SKU-002 después: $despues, el mismo de antes"
+    despues="$(stock_de "$SKU")"
+    [[ $despues == "$antes" ]] || ko "el stock de $SKU no volvió: antes $antes, después $despues"
+    ok "Stock de $SKU después: $despues, el mismo de antes"
     esperar_emails "$ORDEN" 2 15
     ok "2 emails: received y cancelled"
     enlace_jaeger
@@ -337,8 +352,8 @@ flujo_broker_parado() {
     "${compose[@]}" stop rabbitmq >/dev/null 2>&1
     ok "broker parado"
 
-    paso "POST /api/v1/orders · SKU-003 × 1 a 12.50, con el broker parado"
-    crear_orden SKU-003 1 12.50 "demo-broker-$CORRIDA"
+    paso "POST /api/v1/orders · $SKU × 1 a 12.50, con el broker parado"
+    crear_orden "$SKU" 1 12.50 "demo-broker-$CORRIDA"
     ok "201 · orden $ORDEN en $ESTADO: la orden y su evento se guardaron en la misma transacción"
 
     paso "order.created.v1 espera en outbox_event (order_db) y order-service lo cuenta (plazo 20 s)"
@@ -375,19 +390,29 @@ preparar_pila() {
             exit 2
         fi
         ok "order-service responde en $API"
-        return 0
-    fi
-    local log
-    log="$(mktemp)"
-    paso "docker compose up -d --wait"
-    if ! "${compose[@]}" up -d --wait >"$log" 2>&1; then
-        tail -n 20 "$log"
+    else
+        local log
+        log="$(mktemp)"
+        paso "docker compose up -d --wait"
+        if ! "${compose[@]}" up -d --wait >"$log" 2>&1; then
+            tail -n 20 "$log"
+            rm -f "$log"
+            ko "la pila no levanta: revisa 'docker compose -f infra/docker-compose.yml ps'" || true
+            exit 2
+        fi
         rm -f "$log"
-        ko "la pila no levanta: revisa 'docker compose -f infra/docker-compose.yml ps'" || true
+        ok "pila sana: 4 servicios con su imagen, RabbitMQ, Postgres, Jaeger, Prometheus, Grafana y Mailpit"
+    fi
+
+    # Cada corrida gasta stock: sin reponerlo, hacia la 50.ª una orden acabaría OUT_OF_STOCK. Es lo
+    # que hace tools/k6/run.sh con SKU-LOAD (ADR-023); los SKU que siembra Flyway no se tocan.
+    if ! psql_en inventory_db "INSERT INTO stock_item (sku, available) VALUES ('$SKU', $STOCK_DEMO)
+            ON CONFLICT (sku) DO UPDATE SET available = EXCLUDED.available, version = stock_item.version + 1" \
+        >/dev/null; then
+        ko "no se pudo reponer el stock de $SKU en inventory_db" || true
         exit 2
     fi
-    rm -f "$log"
-    ok "pila sana: 4 servicios con su imagen, RabbitMQ, Postgres, Jaeger, Prometheus, Grafana y Mailpit"
+    ok "$SKU repuesto a $STOCK_DEMO unidades"
 }
 
 FLUJOS=(flujo_feliz flujo_tarjeta_rechazada flujo_envenenado flujo_broker_parado)
@@ -435,4 +460,7 @@ main() {
     fi
 }
 
-main "$@"
+# Cargado con `source` (para probar una función suelta) no corre la demo
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
