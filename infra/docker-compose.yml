@@ -1,12 +1,58 @@
-# Infraestructura local de OrderFlow (tarea 1.1, RNF-11).
+# OrderFlow en local: infraestructura (tarea 1.1, RNF-11) y los cuatro servicios (tarea 4.6, ADR-024).
 #
-#   docker compose -f infra/docker-compose.yml up -d --wait
+#   docker compose -f infra/docker-compose.yml up -d --build --wait
+#
+# `--build` reconstruye las imágenes de los servicios con el código actual; sin él, el compose solo
+# las construye si no existen. Para arrancar un servicio desde el IDE, para antes su contenedor
+# (`docker compose -f infra/docker-compose.yml stop order-service`).
 #
 # Credenciales: valores de desarrollo por defecto, sobreescribibles por variable de
 # entorno (invariante 9: ningún secreto real se commitea).
 # Todos los puertos se publican solo en 127.0.0.1: nada de esto debe verse desde la LAN.
 
 name: orderflow
+
+# Lo común a los cuatro servicios. Cada uno lo mezcla con `<<: *servicio` y añade su base de datos.
+# Las variables son las que ya leen sus application.yml; aquí apuntan a los nombres de la red del
+# compose, no a localhost. Los puertos de dentro de la red van fijos: las variables
+# ORDERFLOW_*_PORT del host solo cambian los puertos publicados.
+x-servicio: &servicio
+  # Contexto en la raíz del repo: el Dockerfile compila los cuatro con Gradle (ADR-024)
+  build: &build
+    context: ..
+    dockerfile: Dockerfile
+  # Las imágenes no están en ningún registro: sin esto, el compose intentaría descargarlas antes de
+  # construirlas. `up` solo construye las que faltan; tras cambiar código, `up --build`.
+  # No es `build` (construir en cada `up`) a propósito: cada construcción lleva una atestación con su
+  # fecha, la imagen cambia de id aunque venga entera de la caché y el compose recrearía los cuatro
+  # contenedores en cada `up`.
+  pull_policy: never
+  # El heap es el 75 % de esto (-XX:MaxRAMPercentage del Dockerfile). Medido en la 4.6: ver ADR-024
+  mem_limit: 768m
+  depends_on: &dependencias
+    postgres:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+    jaeger:
+      condition: service_healthy
+
+x-entorno: &entorno
+  ORDERFLOW_RABBITMQ_HOST: rabbitmq
+  ORDERFLOW_RABBITMQ_PORT: "5672"
+  ORDERFLOW_RABBITMQ_MGMT_PORT: "15672"
+  ORDERFLOW_RABBITMQ_USER: ${ORDERFLOW_RABBITMQ_USER:-orderflow}
+  ORDERFLOW_RABBITMQ_PASS: ${ORDERFLOW_RABBITMQ_PASS:-orderflow-local}
+  ORDERFLOW_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+  ORDERFLOW_TRACING_SAMPLING: ${ORDERFLOW_TRACING_SAMPLING:-1.0}
+
+# /actuator/health incluye la base y el broker: con RabbitMQ parado, los cuatro salen unhealthy aunque
+# el proceso siga sano (ADR-024). wget es el de busybox de la imagen alpine.
+x-salud: &salud
+  interval: 5s
+  timeout: 3s
+  retries: 24
+  start_period: 30s
 
 services:
   postgres:
@@ -96,9 +142,84 @@ services:
       retries: 10
       start_period: 5s
 
-  # Métricas (tarea 4.3, docs/PLAN.md §8.2, ADR-021). Raspa el actuator de los servicios, que corren
-  # en el host hasta la 4.6, y el plugin de RabbitMQ. Las reglas de alerta y su config se montan del
-  # repo; PrometheusRulesIT (e2e-tests) las valida con la misma imagen.
+  # Los cuatro servicios (tarea 4.6, ADR-024), con la imagen que construye el Dockerfile de la raíz.
+  # Solo order-service publica puerto: es la API. Los otros tres sirven actuator a Prometheus por la
+  # red del compose.
+  order-service:
+    <<: *servicio
+    build:
+      <<: *build
+      args:
+        SERVICE: order-service
+    image: orderflow/order-service:local
+    container_name: orderflow-order-service
+    environment:
+      <<: *entorno
+      ORDER_DB_URL: jdbc:postgresql://postgres:5432/order_db
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:-order-local}
+    ports:
+      - "127.0.0.1:${ORDERFLOW_ORDER_PORT:-8181}:8181" # API y actuator
+    healthcheck:
+      <<: *salud
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8181/actuator/health"]
+
+  inventory-service:
+    <<: *servicio
+    build:
+      <<: *build
+      args:
+        SERVICE: inventory-service
+    image: orderflow/inventory-service:local
+    container_name: orderflow-inventory-service
+    environment:
+      <<: *entorno
+      INVENTORY_DB_URL: jdbc:postgresql://postgres:5432/inventory_db
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:-inventory-local}
+    healthcheck:
+      <<: *salud
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8182/actuator/health"]
+
+  payment-service:
+    <<: *servicio
+    build:
+      <<: *build
+      args:
+        SERVICE: payment-service
+    image: orderflow/payment-service:local
+    container_name: orderflow-payment-service
+    environment:
+      <<: *entorno
+      PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment-local}
+    healthcheck:
+      <<: *salud
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8183/actuator/health"]
+
+  notification-service:
+    <<: *servicio
+    build:
+      <<: *build
+      args:
+        SERVICE: notification-service
+    image: orderflow/notification-service:local
+    container_name: orderflow-notification-service
+    environment:
+      <<: *entorno
+      NOTIFICATION_DB_URL: jdbc:postgresql://postgres:5432/notification_db
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-notification-local}
+      ORDERFLOW_SMTP_HOST: mailpit
+      ORDERFLOW_SMTP_PORT: "1025"
+    depends_on:
+      <<: *dependencias
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      <<: *salud
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8184/actuator/health"]
+
+  # Métricas (tarea 4.3, docs/PLAN.md §8.2, ADR-021). Raspa el actuator de los cuatro servicios por la
+  # red del compose (desde la 4.6) y el plugin de RabbitMQ. Las reglas de alerta y su config se montan
+  # del repo; PrometheusRulesIT (e2e-tests) las valida con la misma imagen.
   prometheus:
     image: prom/prometheus:v3.17.0
     container_name: orderflow-prometheus
@@ -112,9 +233,6 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
-    extra_hosts:
-      # Docker Desktop ya resuelve host.docker.internal; en Linux hay que pedirlo
-      - "host.docker.internal:host-gateway"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -159,13 +277,13 @@ services:
       start_period: 20s
 
   # Carga (tarea 4.5, ADR-023). Con el perfil `load`, `up -d` no lo arranca: lo lanza tools/k6/run.sh,
-  # que antes repone el stock de SKU-LOAD. Llega a order-service por el host hasta que los servicios
-  # tengan imagen (4.6) y a Prometheus por esta red, para comprobar que la saga se pone al día.
+  # que antes repone el stock de SKU-LOAD. Llega por esta red a order-service (desde la 4.6; antes,
+  # al servicio en el host) y a Prometheus, para comprobar que la saga se pone al día.
   k6:
     image: grafana/k6:2.4.0
     profiles: [load]
     environment:
-      ORDERFLOW_BASE_URL: ${ORDERFLOW_BASE_URL:-http://host.docker.internal:8181}
+      ORDERFLOW_BASE_URL: ${ORDERFLOW_BASE_URL:-http://order-service:8181}
       ORDERFLOW_PROMETHEUS_URL: http://prometheus:9090
       # Solo para pruebas de humo; vacías, el script usa los valores de la corrida del informe
       ORDERFLOW_LOAD_RATE: ${ORDERFLOW_LOAD_RATE:-}
@@ -175,10 +293,10 @@ services:
     volumes:
       - ../tools/k6:/scripts:ro
       - ../tools/k6/results:/results
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       prometheus:
+        condition: service_healthy
+      order-service:
         condition: service_healthy
 
 volumes:

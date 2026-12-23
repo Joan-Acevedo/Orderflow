@@ -13,8 +13,8 @@ rule_files:
   - /etc/prometheus/rules/*.yml
 
 scrape_configs:
-  # Los servicios corren en el host hasta que tengan imagen (tarea 4.6): Prometheus los alcanza por
-  # host.docker.internal, que el compose resuelve también en Linux (host-gateway).
+  # Los servicios corren en el compose desde la tarea 4.6 (ADR-024): Prometheus los alcanza por su
+  # nombre en la red del compose. Un servicio arrancado desde el IDE no se raspa.
   #
   # Sin etiqueta `service` en los targets: cada métrica ya la trae de Micrometer
   # (management.metrics.tags.service), y una del target la renombraría a `exported_service`.
@@ -22,10 +22,10 @@ scrape_configs:
     metrics_path: /actuator/prometheus
     static_configs:
       - targets:
-          - host.docker.internal:8181 # order-service
-          - host.docker.internal:8182 # inventory-service
-          - host.docker.internal:8183 # payment-service
-          - host.docker.internal:8184 # notification-service (tarea 4.4)
+          - order-service:8181
+          - inventory-service:8182
+          - payment-service:8183
+          - notification-service:8184
 
   # `/metrics/per-object` y no `/metrics`: este último suma todas las colas y no trae la etiqueta
   # `queue`, y sin ella no hay profundidad por cola ni alerta por DLQ.

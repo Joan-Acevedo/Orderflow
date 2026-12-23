@@ -5,7 +5,7 @@
 //
 // Variables (los defaults son la corrida del informe; cambiarlas es para pruebas de humo, y setup()
 // escribe la configuración efectiva al principio del resumen):
-//   ORDERFLOW_BASE_URL                       order-service      (http://host.docker.internal:8181)
+//   ORDERFLOW_BASE_URL                       order-service      (http://order-service:8181)
 //   ORDERFLOW_PROMETHEUS_URL                 Prometheus         (http://prometheus:9090)
 //   ORDERFLOW_LOAD_RATE                      órdenes por minuto (500)
 //   ORDERFLOW_LOAD_WARMUP / _DURATION        calentamiento y fase sostenida (1m / 10m)
@@ -18,7 +18,7 @@ import { Counter, Gauge } from 'k6/metrics';
 
 import { sampleTime, scalar, scalarOrZero } from './prometheus.js';
 
-const BASE_URL = __ENV.ORDERFLOW_BASE_URL || 'http://host.docker.internal:8181';
+const BASE_URL = __ENV.ORDERFLOW_BASE_URL || 'http://order-service:8181';
 // Con prefijo: un RATE o un DURATION que el shell tuviera para otra cosa cambiaría la corrida sin dejar rastro
 const RATE = Number(__ENV.ORDERFLOW_LOAD_RATE || 500);
 const WARMUP = __ENV.ORDERFLOW_LOAD_WARMUP || '1m';

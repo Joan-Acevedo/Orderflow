@@ -3,8 +3,8 @@
 #
 #   tools/k6/run.sh <etiqueta>
 #
-# Antes: la infra levantada (docker compose -f infra/docker-compose.yml up -d --wait) y los cuatro
-# servicios arrancados en el host. Este script aborta si hay órdenes sin cerrar, y setup() de
+# Antes: la pila levantada con los cuatro servicios (docker compose -f infra/docker-compose.yml up -d
+# --build --wait, desde la 4.6). Este script aborta si hay órdenes sin cerrar, y setup() de
 # create-orders.js si Prometheus no ve los cuatro servicios.
 #
 # Repone el stock de SKU-LOAD, lanza k6 y deja el resumen en tools/k6/results/<fecha>-<etiqueta>.txt
