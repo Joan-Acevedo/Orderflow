@@ -639,9 +639,9 @@ orderflow/
 │   └── grafana/provisioning/      # datasource + dashboards JSON versionados
 ├── tools/
 │   ├── demo/demo.sh               # flujo feliz + 3 flujos de fallo, salida legible
-│   └── k6/create-orders.js
+│   └── k6/                        # create-orders.js + prometheus.js + run.sh (ADR-023)
 └── docs/
-    ├── PLAN.md  AGENTS.md
+    ├── PLAN.md  AGENTS.md  carga-k6.md
     ├── adr/ADR-000..019.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
@@ -731,6 +731,31 @@ JaCoCo con umbrales **por módulo**, no globales:
 - global: ≥ 70 %, informativo.
 
 No se persigue el 100 %: la configuración de Spring y los DTOs no aportan valor cubiertos.
+
+### 7.5 Carga (RNF-05, RNF-06)
+
+**Cómo quedó en la 4.5 (ADR-023).**
+
+- **El escenario.** `tools/k6/create-orders.js` corre en k6 2.4.0 dentro del compose, con el perfil
+  `load`. Va en modelo abierto: 1 min de calentamiento y 10 min a 500 órdenes/min. Una de cada 20
+  órdenes lleva `.13` y pasa por la compensación. Todas piden `SKU-LOAD`.
+- **Cuándo falla.** En la fase sostenida, con un p95 del POST de 200 ms o más, más de un 1 % de
+  errores o alguna orden que k6 no pudo lanzar a su hora. También si la saga no se pone al día: al
+  terminar, `teardown()` espera a un scrape posterior al último POST y a que Prometheus cuente
+  cerradas todas las órdenes creadas. Falla con cualquier `SAGA_TIMEOUT`, `OUT_OF_STOCK` o mensaje a
+  la DLQ.
+- **El lanzador.** `tools/k6/run.sh <etiqueta>` no lanza k6 si queda alguna orden abierta en
+  `order_db`. Antes de cada corrida repone el stock de `SKU-LOAD` y deja el resumen en
+  `tools/k6/results/`, ignorado por git. La precondición iba a ser de contadores de Prometheus: la
+  primera prueba de humo vio una orden anterior al arranque que el timeout venció durante la
+  corrida, y los contadores no la cuentan como creada.
+- **Los resultados** están en `docs/carga-k6.md`. Con el trazado al 100 %, el p95 del POST fue de
+  12,7 ms, sin errores ni órdenes sin lanzar, y las 5249 órdenes estaban cerradas 6 s después del
+  último POST. Con el trazado al 0 %, el p95 fue de 12,6 ms.
+- **Lo que se comprobó que falla.** Con payment-service parado a mitad de corrida, k6 sale con 99.
+  Con órdenes abiertas, `run.sh` sale con 3 sin lanzar k6.
+- **Límites.** No corre en CI: dura unos 12 min y los servicios no tienen imagen hasta la 4.6. Los
+  números son de un portátil. La mezcla no ejercita reintentos ni el circuit breaker.
 
 ---
 
@@ -1029,8 +1054,8 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-02 | S2/S3 | `DuplicateDeliveryIT` + caos: `ConsumerCrashChaosIT`, `DuplicateMessageChaosIT` |
 | RNF-03 | S2/S3 | e2e con Awaitility (< 30 s) |
 | RNF-04 | S3 | `BrokerRestartChaosIT`. Se llamaba `BrokerRestartChaosTest`; es un test de integración y sigue la convención `*IT` |
-| RNF-05 | S4 | informe de k6 en `docs/` |
-| RNF-06 | S4 | informe de k6 (p95 del POST) |
+| RNF-05 | S4 | `tools/k6/create-orders.js` (umbrales de ritmo y de cierre de la saga) + `docs/carga-k6.md` |
+| RNF-06 | S4 | `tools/k6/create-orders.js` (p95 del POST < 200 ms) + `docs/carga-k6.md` |
 | RNF-07 | S4 | `TracePropagationIT` (e2e-tests) + `OutboxTracePropagationIT` (common-messaging) + captura de Jaeger en el README |
 | RNF-08 | S4 | `SagaMetricsIT` (order-service) + `OutboxMetricsIT` (common-messaging) + `PrometheusRulesIT` y `MetricsContractIT` (e2e-tests) + JSON del dashboard + captura de Grafana |
 | RNF-09 | S1 | `ContractComplianceTest` |
