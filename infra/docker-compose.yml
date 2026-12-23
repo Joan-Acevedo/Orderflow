@@ -158,6 +158,29 @@ services:
       retries: 10
       start_period: 20s
 
+  # Carga (tarea 4.5, ADR-023). Con el perfil `load`, `up -d` no lo arranca: lo lanza tools/k6/run.sh,
+  # que antes repone el stock de SKU-LOAD. Llega a order-service por el host hasta que los servicios
+  # tengan imagen (4.6) y a Prometheus por esta red, para comprobar que la saga se pone al día.
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    environment:
+      ORDERFLOW_BASE_URL: ${ORDERFLOW_BASE_URL:-http://host.docker.internal:8181}
+      ORDERFLOW_PROMETHEUS_URL: http://prometheus:9090
+      # Solo para pruebas de humo; vacías, el script usa los valores de la corrida del informe
+      RATE: ${RATE:-}
+      WARMUP: ${WARMUP:-}
+      DURATION: ${DURATION:-}
+      DRAIN_TIMEOUT: ${DRAIN_TIMEOUT:-}
+    volumes:
+      - ../tools/k6:/scripts:ro
+      - ../tools/k6/results:/results
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
 volumes:
   postgres-data:
   rabbitmq-data:

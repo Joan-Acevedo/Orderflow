@@ -11,6 +11,9 @@ build/
 *.class
 *.log
 
+# Resultados crudos de k6 (tools/k6/run.sh); los que cuentan se resumen en docs/carga-k6.md
+tools/k6/results/
+
 # IDE
 .idea/
 *.iml
