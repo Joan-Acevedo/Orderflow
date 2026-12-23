@@ -611,6 +611,7 @@ orderflow/
 ├── settings.gradle.kts
 ├── build.gradle.kts               # convenciones: java 21, spotless, jacoco, test
 ├── gradle/libs.versions.toml      # version catalog: una sola fuente de versiones
+├── Dockerfile  .dockerignore      # imagen de los 4 servicios, compilada dentro de Docker (ADR-024)
 ├── .github/workflows/ci.yml
 ├── .gitignore  .gitattributes  .editorconfig
 ├── .claude/                       # ver docs/AGENTS.md
@@ -642,7 +643,7 @@ orderflow/
 │   └── k6/                        # create-orders.js + prometheus.js + run.sh (ADR-023)
 └── docs/
     ├── PLAN.md  AGENTS.md  carga-k6.md
-    ├── adr/ADR-000..019.md
+    ├── adr/ADR-000..024.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -720,7 +721,7 @@ Se ejecutan en un job separado de CI (`chaos`) porque son lentos. Van con tag JU
 | Mensaje envenenado | `PoisonMessageChaosIT` | un JSON cortado con tipo `inventory.reserved.v1` llega a dos DLQ con `x-retry-count=0`, la causa raíz de Jackson y ningún reintento en las métricas. Después, una orden normal pasa |
 | Saga estancada | `StalledSagaChaosIT` | payment apagado, la orden se envejece con SQL (como `SagaTimeoutIT`) y la cancela el job real. Al volver, payment procesa la reserva y el vencimiento: no queda ningún cobro sin devolver, gane quien gane el cerrojo |
 
-- **Límites (ADR-018).** Cerrar un contexto es un apagado ordenado, no un `kill -9`. El interceptor cierra un canal, no el proceso. "Postgres caído" es una caída global (ADR-007). El escenario con `docker kill` de un servicio de verdad espera a las imágenes de la 4.6.
+- **Límites (ADR-018).** Cerrar un contexto es un apagado ordenado, no un `kill -9`. El interceptor cierra un canal, no el proceso. "Postgres caído" es una caída global (ADR-007). El escenario con `docker kill` de un servicio de verdad espera a las imágenes de la 4.6. *(Las imágenes llegaron con la 4.6, ADR-024; el escenario sigue pendiente.)*
 
 ### 7.4 Cobertura
 
@@ -763,7 +764,67 @@ No se persigue el 100 %: la configuración de Spring y los DTOs no aportan valor
   configuración efectiva al principio del resumen. Así un `RATE` que el shell tuviera para otra cosa
   no cambia la corrida.
 - **Límites.** No corre en CI: dura unos 12 min y los servicios no tienen imagen hasta la 4.6. Los
-  números son de un portátil. La mezcla no ejercita reintentos ni el circuit breaker.
+  números son de un portátil. La mezcla no ejercita reintentos ni el circuit breaker. *(Desde la
+  4.6, los servicios corren en el compose y k6 llega a order-service por su nombre. Las cifras de
+  `docs/carga-k6.md` se midieron con los servicios en el host.)*
+
+### 7.6 Demo contra las imágenes (4.6)
+
+**Cómo quedó en la 4.6 (ADR-024).**
+
+- **Las imágenes.** Un `Dockerfile` en la raíz sirve para los cuatro servicios.
+  - Su etapa de build (`eclipse-temurin:21-jdk`) corre `gradlew bootJar` con la caché de Gradle
+    montada por BuildKit y extrae cada jar por capas (`-Djarmode=tools extract --layers`). No
+    depende del servicio, así que las cuatro imágenes la comparten.
+  - La final es `eclipse-temurin:21-jre-alpine`, corre sin root y con `-XX:MaxRAMPercentage=75`.
+  - Medido en esta máquina: 114 s en frío (94 s de Gradle). Tras cambiar código, 93 s con la caché
+    de Gradle caliente: se recompilan los cuatro. Pesan entre 359 y 416 MB.
+- **El compose** construye y arranca los servicios en el `up` por defecto.
+  - Cada servicio tiene healthcheck sobre `/actuator/health` y `mem_limit: 768m`. Usaron de 195 a
+    324 MiB durante la demo, y como mucho de 244 a 360 MiB en una corrida completa de k6 contra los
+    contenedores.
+  - Solo order-service publica puerto, el 8181. Prometheus raspa los cuatro y k6 llega a
+    order-service por su nombre en la red del compose.
+  - `pull_policy: never`: `up` construye las imágenes que faltan sin intentar descargarlas. Tras
+    cambiar código hay que hacer `up --build`.
+  - No se usa `pull_policy: build` porque cada construcción lleva una atestación con fecha. La
+    imagen cambiaría de id aunque saliera entera de la caché, y el compose recrearía los cuatro
+    contenedores en cada `up`, incluso con `provenance: false` y `SOURCE_DATE_EPOCH`.
+  - Para arrancar un servicio desde el IDE hay que parar antes su contenedor.
+- **`tools/demo/demo.sh`** levanta la pila con `up -d --wait` y corre cuatro flujos. Cada uno tiene
+  un plazo y comprueba su desenlace. La corrida entera tarda unos 21 s.
+  - Todas las órdenes piden `SKU-DEMO`, que el preflight repone a 1000 unidades, como `run.sh` con
+    `SKU-LOAD`. La primera versión usaba los SKU sembrados por Flyway: cada corrida gastaba stock, y
+    hacia la 50.ª el flujo del broker acababa `OUT_OF_STOCK`. Lo encontró la revisión de la rama.
+  - Una orden que llega a un estado final distinto del esperado falla al momento, con el motivo del
+    timeline, en vez de agotar el plazo.
+  - Corre en Git Bash y en Linux. En macOS, el `date` de BSD no entiende `%N` y los tiempos se
+    cuentan en segundos.
+
+| Flujo | Lo que comprueba |
+|---|---|
+| Feliz | `CONFIRMED` en < 30 s; el POST repetido con la misma `Idempotency-Key` devuelve la misma orden; 2 emails en Mailpit; enlace a la traza en Jaeger |
+| Tarjeta rechazada (`19.13`) | `CANCELLED` con `payment.failed.v1`, `inventory.released.v1` y `CARD_DECLINED` en el timeline; el stock de `SKU-DEMO` queda igual que antes |
+| Mensaje envenenado | un `inventory.reserved.v1` con el JSON cortado, publicado por la API de management, llega a las dos DLQ con `deathReason=permanent`, `x-retry-count=0` y la causa raíz de Jackson |
+| Broker parado | con RabbitMQ parado, el POST da 201 y el evento queda pendiente en `outbox_event`, contado por `orderflow_outbox_pending`; al volver el broker, `CONFIRMED` sin intervención |
+
+- **Cuándo falla.** Sale con 1 si un flujo no llega a su desenlace, y con 2 si la pila no levanta.
+  Se comprobó que falla:
+  - con payment-service en pausa: ✗ en el feliz (`INVENTORY_RESERVED`) y en el del veneno;
+  - con inventory-service en pausa: ✗ en el feliz y en el del rechazo (`PENDING`);
+  - con un contenedor en pausa y el `up` normal: sale con 2.
+
+  Para pausar un servicio sin que el `up` lo toque está `ORDERFLOW_DEMO_SKIP_UP=1`. Si el flujo del
+  broker falla o se interrumpe con Ctrl-C, un `trap` arranca RabbitMQ antes de salir.
+- **Lo que se vio al probarla.** En la red del compose, un broker parado no rechaza la conexión. El
+  publicador del outbox se queda esperando a conectar hasta el timeout del cliente, 60 s por defecto
+  porque no hay `spring.rabbitmq.connection-timeout`, y la fila no suma intentos mientras tanto. El
+  evento no se pierde, pero ese hilo no publica nada durante ese tiempo. Por eso el flujo comprueba la
+  métrica de pendientes y no los intentos. Fijar el timeout queda para otra tarea.
+- **Límites.** No corre en CI, por los minutos de construir las imágenes: el smoke test de RNF-11
+  sigue pendiente. Cada corrida deja un mensaje envenenado en dos DLQ. La alerta
+  `DeadLetterQueueBacklog` salta a partir de la 11.ª corrida, hasta un `docker compose down -v`.
+  La demo para el broker unos segundos: no se corre con k6 en marcha.
 
 ---
 
@@ -851,7 +912,8 @@ Dashboard de Grafana **versionado en el repo** (`infra/grafana/provisioning/dash
   abre el dashboard como página de inicio, con acceso anónimo de solo lectura. Los servicios se
   raspan en `host.docker.internal` mientras no estén en el compose (4.6). Un cambio en el JSON del
   dashboard no se vio en caliente (Docker Desktop en Windows, más de 9 min): se aplica con
-  `docker compose -f infra/docker-compose.yml restart grafana`.
+  `docker compose -f infra/docker-compose.yml restart grafana`. *(Desde la 4.6 los servicios están en
+  el compose y se raspan por su nombre, ADR-024.)*
 - **Las pruebas.**
   - `SagaMetricsIT` (order-service): creación, confirmación, cancelación con motivo y timeout desde
     los dos estados vigilados. Un cierre o una creación en una transacción revertida no cuentan.
@@ -1068,7 +1130,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-08 | S4 | `SagaMetricsIT` (order-service) + `OutboxMetricsIT` (common-messaging) + `PrometheusRulesIT` y `MetricsContractIT` (e2e-tests) + JSON del dashboard + captura de Grafana |
 | RNF-09 | S1 | `ContractComplianceTest` |
 | RNF-10 | S1–S3 | ausencia de H2 en el classpath (test de arquitectura) |
-| RNF-11 | S1 | job de CI que hace `docker compose up` + smoke test |
+| RNF-11 | S1/S4 | `tools/demo/demo.sh` contra las imágenes del compose (4.6, en local). El job de CI que hace `docker compose up` + smoke test sigue pendiente |
 | RNF-12 | S1 | un usuario de RabbitMQ por servicio, credenciales por variables de entorno |
 
 ---
@@ -1091,7 +1153,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 
 ## 13. Definición de terminado del repositorio
 
-- [ ] `docker compose up` levanta todo y `tools/demo/demo.sh` corre los 4 flujos
+- [x] `docker compose up` levanta todo y `tools/demo/demo.sh` corre los 4 flujos (4.6)
 - [ ] CI verde con los 5 jobs, badges en el README
 - [ ] README en inglés que abre con el problema, no con el stack
 - [ ] **Traducción a inglés de los ADRs y de las plantillas de PR/issue.** Decisión del 2026-08-22:

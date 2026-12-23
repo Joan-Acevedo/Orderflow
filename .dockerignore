@@ -1,0 +1,25 @@
+# Contexto de construcción del Dockerfile de la raíz (tarea 4.6, ADR-024). Solo hace falta lo que
+# compila los servicios; lo demás haría el contexto más pesado e invalidaría la caché sin motivo.
+
+# Salidas de Gradle del host: la imagen compila desde cero dentro de Docker
+**/build
+**/.gradle
+
+# Lo que no compila
+.git
+.github
+.claude
+.superpowers
+.idea
+.vscode
+docs
+infra
+tools
+contracts
+*.md
+
+# Entorno y secretos (invariante 9): aunque existieran, no entran en ninguna imagen
+.env
+.env.*
+**/*.pem
+**/*.p12
