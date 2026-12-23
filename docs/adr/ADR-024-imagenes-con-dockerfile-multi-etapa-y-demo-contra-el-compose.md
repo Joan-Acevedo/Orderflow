@@ -60,8 +60,12 @@ de payment-service: el timeout de saga lleva cada corrida a unos 4 min.
 
 Cada flujo tiene un plazo. El script sale con un código distinto de 0 si alguno no llega a su
 desenlace, así que también sirve de smoke test del empaquetado. Con `ORDERFLOW_DEMO_SKIP_UP=1` usa la
-pila como está, sin `up`: así se ve fallar con un servicio en pausa. Lee el JSON con `grep` y `sed`, y el
-stock y el outbox con `psql` dentro del contenedor de Postgres, como `tools/k6/run.sh` (ADR-023).
+pila como está, sin `up`: así se ve fallar con un servicio en pausa. Lee el JSON con expresiones
+regulares de bash, y el stock y el outbox con `psql` dentro del contenedor de Postgres, como
+`tools/k6/run.sh` (ADR-023).
+
+Todas las órdenes piden `SKU-DEMO`, que el script repone antes de cada corrida, igual que `run.sh`
+hace con `SKU-LOAD`. Así la demo no gasta los SKU sembrados por Flyway.
 
 ## Alternativas consideradas
 
@@ -130,11 +134,13 @@ destinos y la mitad saldrían caídos siempre.
   mientras tanto. Por eso la demo comprueba la métrica de pendientes y no el backoff. Fijar
   `spring.rabbitmq.connection-timeout` cambia la configuración de los servicios y queda para otra
   tarea.
-- **Memoria.** Con `mem_limit: 768m`, los servicios usaron de 195 a 324 MiB durante la demo. Bajo la
-  carga de k6 no se midió.
-- **Leer JSON con `grep` depende del orden de los campos.** Jackson serializa los records en el
-  orden en que se declaran sus componentes. Si se reordena `OrderEventResponse`, el timeline de la
-  demo deja de leerse.
+- **Memoria.** Con `mem_limit: 768m` y el heap al 75 %, un heap lleno más lo que no es heap rozaría
+  el límite. No llegó a pasar. Durante la demo, los servicios usaron de 195 a 324 MiB. En una
+  corrida completa de k6 contra los contenedores (11 min, 5251 órdenes), el pico fue de 244 a 360
+  MiB, sin ningún contenedor muerto por memoria.
+- **Leer JSON con expresiones regulares depende del orden de los campos.** Jackson serializa los
+  records en el orden en que se declaran sus componentes. Si se reordena `OrderEventResponse`, el
+  timeline de la demo deja de leerse.
 
 ## Cuándo revisitar esta decisión
 

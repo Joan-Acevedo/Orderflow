@@ -781,7 +781,8 @@ No se persigue el 100 %: la configuración de Spring y los DTOs no aportan valor
     de Gradle caliente: se recompilan los cuatro. Pesan entre 359 y 416 MB.
 - **El compose** construye y arranca los servicios en el `up` por defecto.
   - Cada servicio tiene healthcheck sobre `/actuator/health` y `mem_limit: 768m`. Usaron de 195 a
-    324 MiB durante la demo.
+    324 MiB durante la demo, y como mucho de 244 a 360 MiB en una corrida completa de k6 contra los
+    contenedores.
   - Solo order-service publica puerto, el 8181. Prometheus raspa los cuatro y k6 llega a
     order-service por su nombre en la red del compose.
   - `pull_policy: never`: `up` construye las imágenes que faltan sin intentar descargarlas. Tras
@@ -792,11 +793,18 @@ No se persigue el 100 %: la configuración de Spring y los DTOs no aportan valor
   - Para arrancar un servicio desde el IDE hay que parar antes su contenedor.
 - **`tools/demo/demo.sh`** levanta la pila con `up -d --wait` y corre cuatro flujos. Cada uno tiene
   un plazo y comprueba su desenlace. La corrida entera tarda unos 21 s.
+  - Todas las órdenes piden `SKU-DEMO`, que el preflight repone a 1000 unidades, como `run.sh` con
+    `SKU-LOAD`. La primera versión usaba los SKU sembrados por Flyway: cada corrida gastaba stock, y
+    hacia la 50.ª el flujo del broker acababa `OUT_OF_STOCK`. Lo encontró la revisión de la rama.
+  - Una orden que llega a un estado final distinto del esperado falla al momento, con el motivo del
+    timeline, en vez de agotar el plazo.
+  - Corre en Git Bash y en Linux. En macOS, el `date` de BSD no entiende `%N` y los tiempos se
+    cuentan en segundos.
 
 | Flujo | Lo que comprueba |
 |---|---|
 | Feliz | `CONFIRMED` en < 30 s; el POST repetido con la misma `Idempotency-Key` devuelve la misma orden; 2 emails en Mailpit; enlace a la traza en Jaeger |
-| Tarjeta rechazada (`19.13`) | `CANCELLED` con `payment.failed.v1`, `inventory.released.v1` y `CARD_DECLINED` en el timeline; el stock de SKU-002 queda igual que antes |
+| Tarjeta rechazada (`19.13`) | `CANCELLED` con `payment.failed.v1`, `inventory.released.v1` y `CARD_DECLINED` en el timeline; el stock de `SKU-DEMO` queda igual que antes |
 | Mensaje envenenado | un `inventory.reserved.v1` con el JSON cortado, publicado por la API de management, llega a las dos DLQ con `deathReason=permanent`, `x-retry-count=0` y la causa raíz de Jackson |
 | Broker parado | con RabbitMQ parado, el POST da 201 y el evento queda pendiente en `outbox_event`, contado por `orderflow_outbox_pending`; al volver el broker, `CONFIRMED` sin intervención |
 

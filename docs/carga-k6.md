@@ -99,8 +99,14 @@ corridas cortas a 60 órdenes/min:
 
 Desde la tarea 4.6 (ADR-024), los servicios corren en el compose con su imagen, y k6 llega a
 order-service por su nombre en esa red. Las cifras de arriba se midieron antes, con los servicios en
-el host: una corrida nueva mide los contenedores, con su límite de memoria de 768 MiB, y no es
-comparable con ellas.
+el host. Una corrida nueva mide los contenedores, con su límite de 768 MiB, y no es comparable con
+ellas. La corrida que validó este camino, el 2026-12-23 y con el trazado al 100 %, salió así:
+
+- 5251 órdenes.
+- p95 del POST de 5,8 ms: k6 ya no pasa por el reenvío de puertos de Docker Desktop.
+- Saga cerrada 5 s después del último POST.
+- Ningún mensaje en la DLQ.
+- Pico de memoria de 244 a 360 MiB por servicio, sin ningún contenedor muerto por memoria.
 
 ```bash
 docker compose -f infra/docker-compose.yml up -d --build --wait
