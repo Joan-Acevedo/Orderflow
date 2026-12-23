@@ -38,7 +38,9 @@ de payment-service: el timeout de saga lleva cada corrida a unos 4 min.
 **El compose construye y arranca los servicios en el `up` por defecto.**
 
 - Cada servicio tiene `build:` e `image: orderflow/<servicio>:local`, healthcheck sobre
-  `/actuator/health` y límite de memoria.
+  `/actuator/health` y `mem_limit: 768m`.
+- Lleva `pull_policy: never`: `up` construye las imágenes que faltan sin intentar descargarlas de un
+  registro donde no están. Tras cambiar código, `up --build`.
 - Se configuran con las variables de entorno que sus `application.yml` ya leen, apuntando a
   `postgres`, `rabbitmq`, `jaeger` y `mailpit`.
 - Solo order-service publica puerto: el 8181, la API. Los otros tres solo sirven actuator a
@@ -51,13 +53,14 @@ de payment-service: el timeout de saga lleva cada corrida a unos 4 min.
   la misma orden, y Mailpit tiene sus emails.
 - **Tarjeta rechazada (`.13`).** La orden acaba `CANCELLED(CARD_DECLINED)` y el stock vuelve a su
   valor.
-- **Broker parado.** El POST responde 201 y el evento espera en `outbox_event` con sus intentos
-  fallidos. Al arrancar el broker, la orden se confirma sola.
+- **Broker parado.** El POST responde 201 y el evento queda pendiente en `outbox_event`, contado
+  por `orderflow_outbox_pending`. Al arrancar el broker, la orden se confirma sola.
 - **Mensaje envenenado.** Un JSON cortado, publicado por la API de management, llega a la DLQ con
   `x-retry-count=0`. Se ve con el peek de `/api/v1/admin/dlq`.
 
 Cada flujo tiene un plazo. El script sale con un código distinto de 0 si alguno no llega a su
-desenlace, así que también sirve de smoke test del empaquetado. Lee el JSON con `grep` y `sed`, y el
+desenlace, así que también sirve de smoke test del empaquetado. Con `ORDERFLOW_DEMO_SKIP_UP=1` usa la
+pila como está, sin `up`: así se ve fallar con un servicio en pausa. Lee el JSON con `grep` y `sed`, y el
 stock y el outbox con `psql` dentro del contenedor de Postgres, como `tools/k6/run.sh` (ADR-023).
 
 ## Alternativas consideradas
@@ -80,7 +83,14 @@ Es lo más rápido para iterar: Gradle compila en local con su caché incrementa
 son dos pasos y nada obliga a darlos juntos. Una imagen construida con un jar viejo pasa
 desapercibida, y ese desajuste de empaquetado es justo lo que la tarea quiere hacer visible.
 
-### D — Servicios en un perfil del compose (`app`)
+### D — `pull_policy: build`: construir en cada `up`
+
+Evitaría correr la demo contra una imagen vieja. Se descartó al probarla. Cada construcción lleva
+una atestación con su fecha, así que la imagen cambia de id aunque salga entera de la caché, y el
+compose 5.2 recrea los cuatro contenedores en cada `up`. Pasa incluso con `provenance: false` y
+`SOURCE_DATE_EPOCH`, que con `docker build` sí dejan el id fijo.
+
+### E — Servicios en un perfil del compose (`app`)
 
 Evitaría que un servicio arrancado desde el IDE choque con su contenedor. Se descarta porque §13
 pide que `docker compose up` levante todo. Además, Prometheus tendría que raspar dos juegos de
@@ -98,10 +108,14 @@ destinos y la mitad saldrían caídos siempre.
 
 **Negativas**
 
-- **La primera construcción es lenta.** Descarga Gradle y todas las dependencias dentro de Docker.
-  La caché de BuildKit las conserva, pero `docker builder prune` las borra.
+- **La primera construcción es lenta.** Tarda 114 s en esta máquina (94 s de Gradle), porque
+  descarga Gradle y todas las dependencias dentro de Docker. La caché de BuildKit las conserva, pero
+  `docker builder prune` las borra.
 - **No hay recompilación incremental por servicio.** Cualquier cambio en el código invalida la
-  etapa `build` y recompila los cuatro.
+  etapa `build` y recompila los cuatro: 93 s con la caché de Gradle caliente. Las imágenes pesan
+  entre 359 y 416 MB.
+- **Una imagen vieja sigue sirviendo hasta un `up --build`.** Es el precio de descartar la
+  alternativa D.
 - **Para arrancar un servicio desde el IDE hay que parar su contenedor.** Si no, order-service choca
   en el 8181. Y Prometheus raspa el contenedor, no el proceso del IDE.
 - **Las cifras de `docs/carga-k6.md` se midieron con los servicios en el host.** No son
@@ -111,6 +125,13 @@ destinos y la mitad saldrían caídos siempre.
   a partir de la 11.ª corrida, hasta un `docker compose down -v`.
 - **El healthcheck incluye la base y el broker.** Con el broker parado, los cuatro servicios salen
   `unhealthy`, aunque los procesos sigan sanos.
+- **En la red del compose, un broker parado no rechaza la conexión.** El publicador del outbox
+  espera a conectar hasta el timeout del cliente, 60 s por defecto, y la fila no suma intentos
+  mientras tanto. Por eso la demo comprueba la métrica de pendientes y no el backoff. Fijar
+  `spring.rabbitmq.connection-timeout` cambia la configuración de los servicios y queda para otra
+  tarea.
+- **Memoria.** Con `mem_limit: 768m`, los servicios usaron de 195 a 324 MiB durante la demo. Bajo la
+  carga de k6 no se midió.
 - **Leer JSON con `grep` depende del orden de los campos.** Jackson serializa los records en el
   orden en que se declaran sus componentes. Si se reordena `OrderEventResponse`, el timeline de la
   demo deja de leerse.

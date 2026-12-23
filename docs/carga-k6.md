@@ -97,16 +97,18 @@ corridas cortas a 60 órdenes/min:
 
 ## Cómo reproducirlo
 
+Desde la tarea 4.6 (ADR-024), los servicios corren en el compose con su imagen, y k6 llega a
+order-service por su nombre en esa red. Las cifras de arriba se midieron antes, con los servicios en
+el host: una corrida nueva mide los contenedores, con su límite de memoria de 768 MiB, y no es
+comparable con ellas.
+
 ```bash
-docker compose -f infra/docker-compose.yml up -d --wait
-./gradlew :services:order-service:bootJar :services:inventory-service:bootJar \
-          :services:payment-service:bootJar :services:notification-service:bootJar
-# los cuatro, cada uno en su terminal:
-java -jar services/<servicio>/build/libs/<servicio>-0.1.0-SNAPSHOT.jar
+docker compose -f infra/docker-compose.yml up -d --build --wait
 tools/k6/run.sh muestreo-100      # unos 12 min; el resumen queda en tools/k6/results/
 ```
 
-Para la corrida sin trazado, los cuatro servicios se arrancan con `ORDERFLOW_TRACING_SAMPLING=0.0`.
+Para la corrida sin trazado, los servicios se recrean con el muestreo a cero:
+`ORDERFLOW_TRACING_SAMPLING=0.0 docker compose -f infra/docker-compose.yml up -d --wait`.
 `run.sh` sale con el código de k6: 0 si se cumplieron todos los umbrales.
 
 ## Lo que no demuestra
