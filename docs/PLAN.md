@@ -1191,6 +1191,18 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 
 **Entregable:** repo presentable con evidencia visual de trazado distribuido y de recuperación ante fallos.
 
+### Sprint 5 · Front de prueba — *aprobado el 2026-12-24*
+
+El diseño está en §15. Cada tarea es un PR.
+
+| # | Tarea | Cubre |
+|---|---|---|
+| 5.1 | ADR-027 (cómo se sirve el front y qué puede tocar) + `GET /api/v1/stock` en inventory-service, solo lectura, con `StockControllerIT` | RF-14 |
+| 5.2 | Contenedor `web` (nginx + HTML/JS) en el compose, con las vistas **Comprar** y **Mis órdenes**; la colección de Bruno corre también a través de él | RF-14 |
+| 5.3 | Vista **Laboratorio**: duplicado, mensaje envenenado, DLQ y replay, circuit breaker, broker parado. README actualizado | RF-14 |
+
+**Entregable:** con `docker compose up` y un navegador en `localhost:8180` se recorren todos los flujos de §15.3. Solo parar RabbitMQ pide un comando en la terminal.
+
 ---
 
 ## 11. Trazabilidad: requisito → sprint → prueba que lo demuestra
@@ -1210,6 +1222,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RF-11 | S3 | `SagaTimeoutIT` (order-service) + `StockReleaseIT` (inventory-service) + `RefundOnTimeoutIT` (payment-service) + `StalledSagaChaosIT` (e2e-tests, caos). Se llamaba `SagaTimeoutTest`; es un test de integración y sigue la convención `*IT` |
 | RF-12 | S2 | `OrderTimelineIT` |
 | RF-13 | S4 | `NotificationIT` (notification-service, contra Mailpit) + `HappyPathIT` y `CompensationIT` (e2e-tests) |
+| RF-14 | S5 | front de prueba (§15): `StockControllerIT` (inventory-service) + colección de Bruno a través del proxy + lista de §15.3 recorrida a mano |
 | RNF-01 | S1/S3 | `OutboxAtomicityIT` + caos: `BrokerRestartChaosIT`, `PostgresOutageChaosIT` |
 | RNF-02 | S2/S3 | `DuplicateDeliveryIT` + caos: `ConsumerCrashChaosIT`, `DuplicateMessageChaosIT` |
 | RNF-03 | S2/S3 | e2e con Awaitility (< 30 s) |
@@ -1236,7 +1249,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | Sobre-ingeniería del sobre CloudEvents / versionado | Media | Solo `.v1` de todo; el mecanismo de `.v2` se documenta pero no se implementa |
 | 4 servicios en local no arrancan por RAM | Media | `notification-service` es opcional; límites de memoria en Compose |
 
-**Orden de recorte, sin culpa** (del plan maestro): 1) `notification-service` se plega en `payment-service`; 2) replay de DLQ se queda en solo lectura; 3) k6 se reduce a un escenario; 4) el frontend no existe y no debe existir.
+**Orden de recorte, sin culpa** (del plan maestro): 1) `notification-service` se plega en `payment-service`; 2) replay de DLQ se queda en solo lectura; 3) k6 se reduce a un escenario; 4) ~~el frontend no existe y no debe existir~~ *(cambiado el 2026-12-24: se hace un front muy básico para enseñar el backend a quien no es técnico; el motivo está en §15.1. Sigue siendo lo primero que se recorta)*.
 
 **Nunca se recorta:** outbox, idempotencia, retry+DLQ, compensación y la suite de caos. Son la razón de existir del repo.
 
@@ -1274,6 +1287,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
       requests que esperan a la saga sondean la orden en su script previo, con 30 s de plazo. Solo
       cubre la API de order-service: el mensaje envenenado lo sigue publicando `demo.sh`
 - [ ] Video Loom de 3 minutos
+- [ ] Front de prueba: los 11 flujos de §15.3 recorridos desde el navegador (5.1–5.3)
 - [ ] Artículo técnico (dev.to o LinkedIn) sobre el outbox y la idempotencia
 - [x] Cobertura de `domain` ≥ 85 %: entre el 95,8 % y el 100 % de líneas en el último build (§7.4).
       Se cumple, pero ningún umbral lo exige, porque el job `coverage` quedó fuera de alcance
@@ -1292,3 +1306,116 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | Plantilla de ADR y de README | los dos proyectos restantes |
 
 Construir bien estas piezas ahora es lo que hace que Reservo (el flagship) salga en menos horas y mejor.
+
+---
+
+## 15. Front de prueba (Sprint 5)
+
+> **Estado:** aprobado el 2026-12-24. Sin código todavía: empieza con la 5.1.
+
+### 15.1 Motivo, objetivo y límites
+
+**Por qué hay un front, si el plan decía que no.** El plan original lo excluía porque el front era un
+proyecto aparte: este repositorio es de backend. Al terminarlo se vio que enseñarlo así tiene un
+coste: para seguir una orden hay que leer respuestas JSON en una terminal y saltar entre cuatro
+herramientas. Por eso se decidió, el 2026-12-24, añadir un front muy básico, para que los interesados
+en el proyecto puedan ver el flujo como lo vería un usuario final, sin conocer la mensajería que hay
+debajo. El producto sigue siendo el backend, y el front es solo la forma de mostrarlo.
+
+Hasta ahora el sistema solo se ve por terminal, Bruno, Mailpit, Jaeger y Grafana. El front permite
+probar todas las funcionalidades desde el navegador: comprar, seguir la orden y provocar los fallos.
+
+**No es** un e-commerce, y §0 sigue vigente: sin usuarios, sin login, sin carrito persistente y sin
+administración de catálogo. Tampoco sustituye a Grafana ni a Jaeger: enlaza con ellos.
+
+### 15.2 Cómo se construye
+
+**Un contenedor `web` con nginx**, que sirve tres archivos estáticos (`index.html`, `app.js`,
+`styles.css`) y reenvía las llamadas a la red del compose. Puerto `127.0.0.1:8180`, configurable con
+`ORDERFLOW_WEB_PORT`. HTML y JavaScript sin framework ni paso de build: no entra Node en el repo.
+
+| Ruta del front | Destino | Para qué |
+|---|---|---|
+| `/api/v1/orders`, `/api/v1/admin/dlq` | order-service | órdenes, timeline, DLQ y replay |
+| `/api/v1/stock` | inventory-service | stock disponible y reservado (**endpoint nuevo**) |
+| `/mail/` | API de Mailpit, solo lectura | emails de cada orden |
+| `/metrics/` | API de consultas de Prometheus, solo lectura | outbox pendiente, circuito, duplicados, colas |
+| `POST /lab/publish` | API de management de RabbitMQ, solo publicar en `orderflow.events` | mensaje duplicado y envenenado |
+
+Decisiones:
+
+- **Un solo cambio en Java.** No hay forma de ver el stock por HTTP, y sin él la compensación no se
+  ve. inventory-service ya tiene servidor web para actuator; se añade un `GET` que lee su propia
+  base (invariante 5). El resto usa lo que existe.
+- **Las credenciales de RabbitMQ no llegan al navegador.** Las añade nginx desde variables de
+  entorno (invariante 9), y solo en la ruta de publicar.
+- **"Mis órdenes" se guarda en el navegador** (`localStorage`). La API no lista órdenes y no se
+  añade: nadie más lo necesita.
+- **El front no para contenedores.** Haría falta darle el socket de Docker, que equivale a control
+  total de la máquina. Para el flujo del broker parado muestra el comando y refleja lo que ocurre.
+- **nginx resuelve los nombres en cada petición** (resolver de Docker): un servicio recreado cambia
+  de IP y el proxy no debe quedarse con la antigua.
+- **Sin autenticación**, igual que la administración de DLQ (ADR-013): solo escucha en 127.0.0.1.
+
+**Alternativas** (el ADR-027 las desarrolla):
+
+| Opción | A favor | En contra |
+|---|---|---|
+| **nginx aparte** (propuesta) | un solo origen, sin CORS, ningún servicio carga con el front | un contenedor más |
+| Estáticos dentro de order-service | sin contenedor nuevo | order-service tendría que hacer de proxy hacia inventory, Mailpit, Prometheus y RabbitMQ |
+| React + Vite | más cómodo si el front creciera | Node, dependencias y un build para tres pantallas |
+
+### 15.3 Pantallas y flujos
+
+```
+┌ OrderFlow ──── [Comprar] [Mis órdenes] [Laboratorio] ──── Jaeger · Grafana · Mailpit ┐
+│ Producto [SKU-001 ▾] 99 disponibles · 0 reservados     Cantidad [1]                  │
+│ Precio   [25.00]                                                                     │
+│ Pago     (•) Correcto ( ) Rechazado ( ) Sin fondos ( ) Pasarela inestable ( ) Caída  │
+│          [ Comprar ]   [ Repetir la misma compra ]                                   │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ Orden 3f2a…   Recibida ✓ → Stock reservado ✓ → Pagada ✓ → CONFIRMADA                 │
+│ Eventos (timeline) · Emails (2) · Ver traza                                          │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+El tipo de pago rellena el precio que dispara cada regla del simulador (§5.3), y la pantalla lo dice.
+La orden se refresca sola hasta que llega a `CONFIRMED` o `CANCELLED`.
+
+| # | Vista | Qué hace el usuario | Qué debe ver |
+|---|---|---|---|
+| 1 | Comprar | compra normal (`25.00`) | `CONFIRMED`, el stock baja, 2 emails, enlace a la traza |
+| 2 | Comprar | pulsa "Repetir la misma compra" (misma `Idempotency-Key`) | el mismo id de orden; con el precio cambiado, error `422` |
+| 3 | Comprar | tarjeta rechazada (`.13`) o sin fondos (`.77`) | `CANCELLED` con su motivo y el stock de vuelta |
+| 4 | Comprar | pide 2 de `SKU-SCARCE`, que nunca tiene más de 1 | `CANCELLED` por `OUT_OF_STOCK` |
+| 5 | Comprar | pasarela inestable (`.99`) o caída (`> 5000`) | reintentos y, a los 2-3 min, `CANCELLED` por `SAGA_TIMEOUT` con el stock de vuelta |
+| 6 | Comprar | envía datos inválidos | el error de la API, legible |
+| 7 | Mis órdenes | abre una orden anterior | estado, líneas, timeline completo y emails |
+| 8 | Laboratorio | reenvía 20 veces un evento ya procesado de una orden | suben los duplicados descartados; la orden y el stock no cambian |
+| 9 | Laboratorio | publica un JSON roto, mira las DLQ y pulsa "Reprocesar" | llega a dos DLQ sin reintentos, con su causa; al reprocesarlo vuelve a la DLQ, porque sigue roto |
+| 10 | Laboratorio | lanza 20 órdenes con la pasarela caída | el circuito pasa a abierto y, a los 10 s, a semiabierto |
+| 11 | Laboratorio | para RabbitMQ con el comando que se muestra, compra y lo arranca | la compra se acepta y queda `PENDING`, sube el outbox pendiente; al volver, `CONFIRMED` sola si la parada dura menos de 2 min |
+
+**Lo que no se puede provocar desde el navegador:**
+
+- **El reembolso** (`payment.refunded.v1`) exige que el cobro y el timeout se crucen. Lo cubre
+  `RefundOnTimeoutIT`.
+- **Un consumidor que muere entre el commit y el ack, y Postgres caído.** Los cubre la suite de caos
+  (§7.3).
+- **La carga.** Sigue en k6 (§7.5).
+
+### 15.4 Pruebas
+
+- **`StockControllerIT`** (inventory-service, Testcontainers): devuelve disponible y reservado, y
+  refleja una reserva y su liberación.
+- **El proxy**: un entorno `web` en Bruno, con `baseUrl` en `localhost:8180`, corre la colección
+  existente a través de nginx. Falla si una ruta de la API está mal reenviada.
+- **Las pantallas**: los 11 flujos de §15.3, a mano, antes de cerrar la 5.3. No hay tests de
+  navegador: añadirían Playwright y Node para un front de prueba. Es un límite asumido.
+
+### 15.5 Terminado cuando
+
+- `docker compose -f infra/docker-compose.yml up -d --build --wait` levanta también el front.
+- Los 11 flujos dan el resultado de la tabla.
+- `./gradlew build` y `tools/demo/demo.sh` siguen en verde.
+- ADR-027 escrito, y README y §6 actualizados con `web/`.
