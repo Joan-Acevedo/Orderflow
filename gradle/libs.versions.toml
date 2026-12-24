@@ -25,6 +25,11 @@ resilience4j = "2.3.0"
 # declara Spring 6.2.10 y el BOM gana.
 shedlock = "6.12.0"
 
+# Reglas de arquitectura (ADR-026). NO subir a 1.4.2+ en la línea 3.5 de Boot: declara
+# junit-platform 1.14 y Gradle la impondría sobre el 1.12.2 que fija el BOM a todos los tests.
+# La 1.4.1 declara el 1.12.2.
+archunit = "1.4.1"
+
 [libraries]
 # BOM de Spring Boot: gestiona las versiones de todo el ecosistema.
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
@@ -36,8 +41,10 @@ resilience4j-spring-boot3 = { module = "io.github.resilience4j:resilience4j-spri
 shedlock-spring = { module = "net.javacrumbs.shedlock:shedlock-spring", version.ref = "shedlock" }
 shedlock-provider-jdbc-template = { module = "net.javacrumbs.shedlock:shedlock-provider-jdbc-template", version.ref = "shedlock" }
 
+archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
+
 # Las librerías concretas se añaden aquí a medida que los sprints las necesiten:
-#   Sprint 2 → awaitility (ya viene en el BOM), archunit
+#   Sprint 2 → awaitility (ya viene en el BOM)
 #   Sprint 4 → micrometer-tracing-bridge-otel, opentelemetry-exporter-otlp (vienen en el BOM)
 
 [plugins]

@@ -668,7 +668,7 @@ orderflow/
 │   ├── common-events/             # sobre CloudEvents + DTOs (records) + validación de schema
 │   ├── common-messaging/          # outbox (append + publisher), IdempotentHandler, topología,
 │   │                              # clasificación de errores, retry/DLQ, propagación de traza
-│   └── common-testing/            # AbstractIntegrationTest (Testcontainers), fixtures, Awaitility
+│   └── common-testing/            # AbstractIntegrationTest (Testcontainers), fixtures, Awaitility, reglas de ArchUnit
 ├── services/
 │   ├── order-service/
 │   │   └── src/main/java/.../order/
@@ -690,11 +690,30 @@ orderflow/
 │   └── k6/                        # create-orders.js + prometheus.js + run.sh (ADR-023)
 └── docs/
     ├── PLAN.md  AGENTS.md  carga-k6.md
-    ├── adr/ADR-000..025.md
+    ├── adr/ADR-000..026.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
 **Arquitectura hexagonal ligera:** `domain` no importa nada de Spring ni de JPA. Se verifica con un test de ArchUnit de 5 líneas — gran señal de criterio por muy poco esfuerzo.
+
+**Cómo quedó al cerrar el repositorio (ADR-026).** El test de ArchUnit no se había escrito en el
+Sprint 2. `CLAUDE.md` lo daba por hecho, y el README lo tenía como limitación.
+
+- **La regla de `domain/`.** Es una lista blanca: `domain/` solo depende de `java..` y de
+  `com.orderflow..domain..`. Además de los frameworks, deja fuera el contrato de eventos y
+  cualquier dependencia hacia `application/`. Vive en `common-testing`
+  (`ReglasDeArquitectura.DOMINIO_PURO`), y cada servicio la ejecuta en su `ArquitecturaTest` sobre
+  el código de producción. Los cuatro `domain/` ya la cumplían.
+- **La prueba de la regla.** `ReglasDeArquitecturaTest` comprueba que detecta un dominio con
+  Spring y uno que depende de `application/`, y que falla si no encuentra clases de dominio.
+- **Cero H2.** RNF-10 no es un test. El plugin de convención añade a `implementation` una
+  restricción `rejectAll()` sobre H2, HSQLDB y Derby. Si alguna entra en un classpath, directa o
+  transitivamente, Gradle no lo resuelve y el build se para con el motivo.
+- **La versión.** ArchUnit queda en 1.4.1, porque la 1.4.2+ impondría JUnit Platform 1.14 sobre el
+  1.12.2 del BOM.
+- **Límites.**
+  - Un servicio nuevo necesita su `ArquitecturaTest`.
+  - La restricción de Gradle se comprobó a mano: no hay un test automático que la haga fallar.
 
 ---
 
@@ -711,7 +730,7 @@ orderflow/
 | **Caos** | ver §7.3 | Testcontainers manipulando contenedores | `e2e-tests`, tag `chaos` |
 | **Carga** | 500 órdenes/min, p95 del POST | k6 en contenedor | `tools/k6` |
 
-**Prohibido H2.** Todo lo que toque SQL usa Postgres real vía Testcontainers (RNF-10). Es una de las señales de seniority más baratas de obtener.
+**Prohibido H2.** Todo lo que toque SQL usa Postgres real vía Testcontainers (RNF-10). Es una de las señales de seniority más baratas de obtener. *(Desde ADR-026 lo impone el build: el plugin de convención rechaza H2, HSQLDB y Derby en cualquier classpath.)*
 
 `common-testing` expone:
 
@@ -1176,7 +1195,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-07 | S4 | `TracePropagationIT` (e2e-tests) + `OutboxTracePropagationIT` (common-messaging) + captura de Jaeger en el README |
 | RNF-08 | S4 | `SagaMetricsIT` (order-service) + `OutboxMetricsIT` (common-messaging) + `PrometheusRulesIT` y `MetricsContractIT` (e2e-tests) + JSON del dashboard + captura de Grafana |
 | RNF-09 | S1/S4 | `ContractComplianceTest` + `EventCompatibilityTest` (las reglas de compatibilidad de ADR-008 atadas al mapper) |
-| RNF-10 | S1–S3 | ausencia de H2 en el classpath (test de arquitectura) |
+| RNF-10 | S1–S3 | ausencia de H2 en el classpath: restricción `rejectAll()` sobre H2, HSQLDB y Derby en el plugin de convención (ADR-026). Se llamaba "test de arquitectura": no es un test, falla al resolver el classpath |
 | RNF-11 | S1/S4 | `tools/demo/demo.sh` contra las imágenes del compose (4.6, en local). El job de CI que hace `docker compose up` + smoke test sigue pendiente |
 | RNF-12 | S1 | un usuario de RabbitMQ por servicio, credenciales por variables de entorno |
 | RNF-13 | S4 | `README.md` en inglés (4.7): problema, C4, secuencias, garantías, "how I broke it", capturas y resultados |
