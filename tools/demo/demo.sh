@@ -257,7 +257,8 @@ enlace_jaeger() {
     local correlacion
     correlacion="$(campo "$TIMELINE" correlationid)"
     if [[ -n $correlacion ]]; then
-        detalle "traza: $JAEGER/search?service=order-service&tags=%7B%22orderflow.correlation_id%22%3A%22$correlacion%22%7D"
+        # Sin un rango de tiempo (lookback), Jaeger responde 400
+        detalle "traza: $JAEGER/search?service=order-service&lookback=2d&tags=%7B%22orderflow.correlation_id%22%3A%22$correlacion%22%7D"
     fi
 }
 

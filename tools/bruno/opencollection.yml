@@ -19,7 +19,7 @@ docs:
     docker compose -f infra/docker-compose.yml up -d --build --wait
     ```
 
-    Elige el entorno **local**. Si cambiaste `ORDERFLOW_ORDER_PORT` en el compose, cambia también
+    Elige el entorno **local**, o **web** para pasar por el proxy del front (`:8180`, ADR-027). Si cambiaste `ORDERFLOW_ORDER_PORT` en el compose, cambia también
     `baseUrl`.
 
     ## Correrla entera desde la terminal

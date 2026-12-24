@@ -1,0 +1,54 @@
+# Front de prueba (tarea 5.2, ADR-027): sirve web/public y reenvía al compose solo las rutas de abajo.
+# La imagen de nginx sustituye al arrancar las variables ${ORDERFLOW_*}; el resto son de nginx.
+
+server {
+    listen 80;
+    server_tokens off;
+
+    # DNS de Docker. Los destinos van en variables para que nginx resuelva el nombre en marcha: con el
+    # nombre fijo lo haría una vez al arrancar, y un servicio recreado cambia de IP. También permite
+    # arrancar sin los demás servicios.
+    resolver 127.0.0.11 valid=5s;
+    set $order http://order-service:8181;
+    set $inventory http://inventory-service:8182;
+    set $mailpit http://mailpit:8025;
+
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 15s;
+    # Con el puerto incluido: order-service construye con él el Location del 201
+    proxy_set_header Host $http_host;
+
+    root /usr/share/nginx/html;
+    add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+    # Los archivos se montan del repo: se revalidan siempre, para que un cambio se vea al recargar
+    add_header Cache-Control "no-cache" always;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # Los puertos del host se pueden cambiar en el compose: la página los lee de aquí
+    location = /config.json {
+        default_type application/json;
+        return 200 '{"jaegerPort":${ORDERFLOW_JAEGER_UI_PORT},"grafanaPort":${ORDERFLOW_GRAFANA_PORT},"mailpitPort":${ORDERFLOW_MAILPIT_UI_PORT}}';
+    }
+
+    location /api/v1/orders {
+        proxy_pass $order;
+    }
+
+    location /api/v1/admin/dlq/ {
+        proxy_pass $order;
+    }
+
+    location = /api/v1/stock {
+        limit_except GET { deny all; }
+        proxy_pass $inventory;
+    }
+
+    # Solo la búsqueda: la API de Mailpit también borra y reenvía correos
+    location = /mail/search {
+        limit_except GET { deny all; }
+        proxy_pass $mailpit/api/v1/search$is_args$args;
+    }
+}

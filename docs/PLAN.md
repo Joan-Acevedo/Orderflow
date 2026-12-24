@@ -680,10 +680,11 @@ orderflow/
 │   └── notification-service/
 ├── e2e-tests/                     # solo src/test: levanta los servicios juntos y prueba la saga
 ├── infra/
-│   ├── docker-compose.yml         # rabbit, postgres, jaeger, prometheus, grafana, mailpit
+│   ├── docker-compose.yml         # rabbit, postgres, jaeger, prometheus, grafana, mailpit, servicios, web
 │   ├── postgres/init-databases.sh # crea 4 BD + 4 usuarios
 │   ├── prometheus/prometheus.yml
 │   └── grafana/provisioning/      # datasource + dashboards JSON versionados
+├── web/                           # front de prueba: public/ (HTML, JS, CSS) + nginx/ (proxy), §15
 ├── tools/
 │   ├── bruno/                     # colección de la API en YAML de OpenCollection (ADR-025)
 │   ├── demo/demo.sh               # flujo feliz + 3 flujos de fallo, salida legible
@@ -1311,8 +1312,8 @@ Construir bien estas piezas ahora es lo que hace que Reservo (el flagship) salga
 
 ## 15. Front de prueba (Sprint 5)
 
-> **Estado:** aprobado el 2026-12-24. Hecha la 5.1: ADR-027 y `GET /api/v1/stock`. El front en sí
-> llega con la 5.2.
+> **Estado:** aprobado el 2026-12-24. Hechas la 5.1 (ADR-027 y `GET /api/v1/stock`) y la 5.2
+> (contenedor `web` con **Comprar** y **Mis órdenes**). Falta la 5.3, el **Laboratorio**.
 
 ### 15.1 Motivo, objetivo y límites
 
@@ -1381,6 +1382,8 @@ Decisiones:
 ```
 
 El tipo de pago rellena el precio que dispara cada regla del simulador (§5.3), y la pantalla lo dice.
+El simulador mira el **total**: por eso los pagos que fallan ponen la cantidad a 1, y la página avisa del
+resultado previsto si se cambia. Con ello, `web/public/app.js` es otro sitio que conoce esas reglas.
 La orden se refresca sola hasta que llega a `CONFIRMED` o `CANCELLED`.
 
 | # | Vista | Qué hace el usuario | Qué debe ver |
@@ -1410,7 +1413,7 @@ La orden se refresca sola hasta que llega a `CONFIRMED` o `CANCELLED`.
 - **`StockControllerIT`** (inventory-service, Testcontainers): devuelve disponible y reservado, y
   refleja una reserva y su liberación.
 - **El proxy**: un entorno `web` en Bruno, con `baseUrl` en `localhost:8180`, corre la colección
-  existente a través de nginx. Falla si una ruta de la API está mal reenviada.
+  existente a través de nginx (`actuatorUrl` sigue en el 8181: el proxy no expone el actuator). Falla si una ruta de la API está mal reenviada.
 - **Las pantallas**: los 11 flujos de §15.3, a mano, antes de cerrar la 5.3. No hay tests de
   navegador: añadirían Playwright y Node para un front de prueba. Es un límite asumido.
 

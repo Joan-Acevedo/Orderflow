@@ -378,6 +378,7 @@ tools/demo/demo.sh                                                 # the four fl
 
 | | |
 |---|---|
+| Demo UI: buy, follow the order, see its stock and emails (in Spanish) | <http://localhost:8180> |
 | order-service API | <http://localhost:8181> |
 | Jaeger | <http://localhost:16686> |
 | Grafana (dashboard as home page, anonymous read-only) | <http://localhost:3000> |
@@ -442,6 +443,7 @@ services/
   notification-service/
 e2e-tests/            the four services in one JVM, the happy path and the chaos suite
 contracts/            JSON Schema of every event, versioned in the type (order.created.v1)
+web/                  demo UI: static files and the nginx proxy in front of the API
 infra/                compose, Postgres init, Prometheus rules, Grafana dashboards
 tools/                demo.sh, Bruno collection, k6, git hooks
 docs/                 ADRs, plan, load report
