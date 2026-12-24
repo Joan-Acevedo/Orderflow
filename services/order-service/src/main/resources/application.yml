@@ -16,6 +16,10 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+  jackson:
+    deserialization:
+      # Por defecto, Jackson recorta los decimales de un entero: qty 1.5 creaba una orden de 1. Con esto, 400
+      accept-float-as-int: false
   mvc:
     problemdetails:
       enabled: true

@@ -107,6 +107,19 @@ class OrderControllerIT extends AbstractIntegrationTest {
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
+    /** Jackson, por defecto, recorta 1.5 a 1: la API aceptaba la orden con otra cantidad y sin avisar. */
+    @Test
+    void post_conQtyDecimal_devuelve400() {
+        Map<String, Object> qtyDecimal = Map.of(
+                "customerId", UUID.randomUUID().toString(),
+                "currency", "EUR",
+                "lines", List.of(Map.of("sku", "SKU-1", "qty", 1.5, "unitPrice", 5.00)));
+
+        ResponseEntity<String> respuesta = post(qtyDecimal, String.class);
+
+        assertThat(respuesta.getStatusCode()).as(respuesta.getBody()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
     @Test
     void post_conMonedaEnMinusculas_devuelve400() {
         Map<String, Object> monedaMala = Map.of(
