@@ -192,8 +192,8 @@ order
   (`POST /api/v1/admin/dlq/{queue}/replay`). A compensation stuck in the DLQ leaves its order in
   `COMPENSATING` until then, because the timeout does not watch that state.
 - **High availability.** There is one replica of each service, one RabbitMQ node with classic
-  durable queues, and one Postgres instance for the four databases. It survives restarts, not the
-  loss of a node's disk.
+  durable queues, and one Postgres instance for the four databases. It survives restarts and
+  recreated containers, not the loss of a node's disk.
 
 ### The classic RabbitMQ footgun
 

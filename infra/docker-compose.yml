@@ -87,6 +87,10 @@ services:
   rabbitmq:
     image: rabbitmq:4.3-management-alpine
     container_name: orderflow-rabbitmq
+    # RabbitMQ guarda sus datos bajo el nombre del nodo, que sale del hostname. Sin fijarlo es el id del
+    # contenedor: al recrearlo (down y up, o un cambio en este archivo) arrancaba vacío, y las colas y
+    # las DLQ se perdían aunque siguieran en el volumen.
+    hostname: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${ORDERFLOW_RABBITMQ_USER:-orderflow}
       RABBITMQ_DEFAULT_PASS: ${ORDERFLOW_RABBITMQ_PASS:-orderflow-local}
