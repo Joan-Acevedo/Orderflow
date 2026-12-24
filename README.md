@@ -449,8 +449,8 @@ docs/                 ADRs, plan, load report
 
 ## Decisions
 
-Every choice that had a real alternative has an ADR in [`docs/adr/`](docs/adr/). They are written
-in Spanish for now, and an English pass is planned.
+Every choice that had a real alternative has an ADR in [`docs/adr/`](docs/adr/). The ADRs are
+written in Spanish and are not translated. The table below sums up each decision in English.
 
 | ADR | Decision |
 |---|---|
@@ -516,7 +516,8 @@ written down where a tool can enforce them.
 
 ## Known limitations and next steps
 
-- Coverage thresholds (JaCoCo) and the `gitleaks` and `coverage` CI jobs are still to come.
+- A coverage threshold and secret scanning in CI are out of scope. JaCoCo writes its reports on
+  every build, but nothing fails on them, and there is no `gitleaks` job.
 - `processed_message` grows forever: `purgeOlderThan` exists and is tested, but nothing schedules
   it.
 - With the broker stopped inside the compose network, the connection is not refused. The outbox
