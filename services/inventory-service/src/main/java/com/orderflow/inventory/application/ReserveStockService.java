@@ -55,16 +55,8 @@ public class ReserveStockService {
     public void reserve(EventEnvelope<OrderCreatedV1> incoming) {
         UUID orderId = incoming.data().orderId();
 
-        // Segunda línea de defensa (docs/PLAN.md §4.5): si processed_message no atrapó el
-        // duplicado —purgado por retención, o el mismo pedido llegado con otro id de evento—,
-        // el UNIQUE (order_id) lo haría fallar. Comprobarlo aquí lo convierte en un no-op
-        // silencioso en vez de en una violación de constraint que acabaría en la DLQ.
-        // También frena la reserva de una orden que venció antes de llegar aquí: el timeout dejó
-        // una lápida, una reserva liberada sin líneas (ADR-016).
-        if (reservations.existsForOrder(orderId)) {
-            log.info("La orden {} ya tenía reserva, activa, liberada o cerrada por timeout; no se reserva", orderId);
-            return;
-        }
+        // VERSIÓN INGENUA, a propósito: sin la segunda línea de defensa. Ni se comprueba si la
+        // orden ya tiene reserva ni queda el UNIQUE (order_id) que lo impediría (V5).
 
         List<ReservationLine> pedido = incoming.data().lines().stream()
                 .map(linea -> new ReservationLine(linea.sku(), linea.qty()))

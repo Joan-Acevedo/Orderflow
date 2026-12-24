@@ -66,15 +66,19 @@ public class IdempotentHandler {
             // (el publicador del outbox siempre pone message_id): no mejora reintentándolo.
             throw new IllegalArgumentException("Mensaje sin message_id para el consumidor " + consumerName);
         }
-        Boolean nuevo = tx.execute(status -> {
-            if (!store.tryMark(consumerName, messageId)) {
-                log.debug("duplicado descartado: consumer={} message_id={}", consumerName, messageId);
-                return false;
-            }
-            effect.run();
-            return true;
-        });
-        boolean ejecutado = Boolean.TRUE.equals(nuevo);
+        // VERSIÓN INGENUA, a propósito (rama how-i-broke-it/naive-consumer, nunca se mergea).
+        // Comprobar, ejecutar y marcar: cada paso es razonable por separado, pero van en tres
+        // transacciones. Entre el SELECT y el INSERT de la marca, otra entrega del mismo mensaje
+        // ve "no procesado" y vuelve a ejecutar el efecto.
+        boolean ejecutado;
+        if (store.isProcessed(consumerName, messageId)) {
+            log.debug("duplicado descartado: consumer={} message_id={}", consumerName, messageId);
+            ejecutado = false;
+        } else {
+            effect.run(); // su propia transacción: el @Transactional del caso de uso
+            store.tryMark(consumerName, messageId); // y la marca, en otra
+            ejecutado = true;
+        }
         // Se cuenta FUERA de la transacción: un contador incrementado dentro de una que luego
         // se revierte no se desincrementa, y la métrica mentiría sobre lo que llegó a comitear.
         counter(consumerName, ejecutado ? RESULT_OK : RESULT_DUPLICATE).increment();
