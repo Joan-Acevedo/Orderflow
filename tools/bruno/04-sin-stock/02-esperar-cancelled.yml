@@ -1,0 +1,32 @@
+info:
+  name: Esperar CANCELLED
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/v1/orders/{{ordenSinStock}}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const { esperarDesenlace } = require("./lib/esperar");
+        await esperarDesenlace(bru, bru.interpolate("{{baseUrl}}/api/v1/orders/{{ordenSinStock}}"));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.status
+      operator: eq
+      value: CANCELLED
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Esperar CANCELLED
+
+  Sondea la orden cada 500 ms hasta un estado terminal, con un plazo de 30 s
+  (`lib/esperar.js`), y después sale este GET. La orden no dice por qué se canceló: el motivo
+  está en el timeline.

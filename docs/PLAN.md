@@ -639,11 +639,12 @@ orderflow/
 │   ├── prometheus/prometheus.yml
 │   └── grafana/provisioning/      # datasource + dashboards JSON versionados
 ├── tools/
+│   ├── bruno/                     # colección de la API en YAML de OpenCollection (ADR-025)
 │   ├── demo/demo.sh               # flujo feliz + 3 flujos de fallo, salida legible
 │   └── k6/                        # create-orders.js + prometheus.js + run.sh (ADR-023)
 └── docs/
     ├── PLAN.md  AGENTS.md  carga-k6.md
-    ├── adr/ADR-000..024.md
+    ├── adr/ADR-000..025.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -1169,7 +1170,11 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
       La sección suma cinco bugs reales del historial, con enlace a su arreglo
 - [ ] 9 ADRs en `docs/adr/`
 - [x] Capturas de Jaeger, Grafana y resultados de k6 (4.7)
-- [ ] Colección de Bruno/Postman versionada
+- [x] Colección de Bruno/Postman versionada (4.8). Es de Bruno, en YAML de OpenCollection, en
+      `tools/bruno/` (ADR-025): 24 requests con aserciones, que la CLI corre contra el compose sin la
+      del replay de la DLQ, la única que modifica el broker. Las
+      requests que esperan a la saga sondean la orden en su script previo, con 30 s de plazo. Solo
+      cubre la API de order-service: el mensaje envenenado lo sigue publicando `demo.sh`
 - [ ] Video Loom de 3 minutos
 - [ ] Artículo técnico (dev.to o LinkedIn) sobre el outbox y la idempotencia
 - [ ] Cobertura de `domain` ≥ 85 %

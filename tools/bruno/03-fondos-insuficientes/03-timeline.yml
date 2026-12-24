@@ -1,0 +1,46 @@
+info:
+  name: Timeline
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/v1/orders/{{ordenSinFondos}}/events"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("reserva, cobro fallido y liberación del stock, en orden", function () {
+          const pasos = res.body.map((e) => `${e.eventType} ${e.fromStatus}→${e.toStatus} ${e.outcome}`);
+          expect(pasos).to.deep.equal([
+            "inventory.reserved.v1 PENDING→INVENTORY_RESERVED APPLIED",
+            "payment.failed.v1 INVENTORY_RESERVED→COMPENSATING APPLIED",
+            "inventory.released.v1 COMPENSATING→CANCELLED APPLIED"
+          ]);
+        });
+
+        test("el pago falló con INSUFFICIENT_FUNDS, sin reintento", function () {
+          const fallo = res.body.find((e) => e.eventType === "payment.failed.v1").event.data;
+          expect(fallo.reason).to.equal("INSUFFICIENT_FUNDS");
+          expect(fallo.retriable).to.equal(false);
+        });
+
+        test("la liberación del stock lleva el mismo motivo", function () {
+          const liberacion = res.body.find((e) => e.eventType === "inventory.released.v1").event.data;
+          expect(liberacion.reason).to.equal("INSUFFICIENT_FUNDS");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Timeline (RF-09, RF-12)
+
+  `payment.failed.v1` lleva la orden a `COMPENSATING` y `inventory.released.v1` la cierra en
+  `CANCELLED`. Liberar es idempotente por el estado de la reserva (ADR-015): si el evento llega dos
+  veces, el stock vuelve una sola.

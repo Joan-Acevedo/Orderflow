@@ -1,0 +1,50 @@
+info:
+  name: Repetir con la misma clave
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  headers:
+    - name: Idempotency-Key
+      value: "{{claveFeliz}}"
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "EUR",
+        "lines": [
+          { "sku": "{{sku}}", "qty": 1, "unitPrice": 25.00 }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("es la misma orden, no una segunda", function () {
+          expect(res.body.id).to.equal(bru.getVar("ordenFeliz"));
+        });
+
+        test("es la respuesta grabada con la clave, igual a la primera", function () {
+          expect(JSON.stringify(res.body)).to.equal(bru.getVar("respuestaFeliz"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Repetir con la misma clave (RF-06)
+
+  El mismo cuerpo con la misma `Idempotency-Key`: es lo que hace un cliente que no recibió la
+  respuesta y reintenta. No se crea otra orden. La respuesta es la que se grabó con la clave,
+  también el estado: dice `PENDING` aunque la saga ya la haya confirmado.
+
+  Si dos peticiones con la misma clave llegan a la vez, la que pierde la carrera hace rollback de
+  su orden y devuelve la de la ganadora (`IdempotencyKeyIT`).

@@ -1,0 +1,10 @@
+info:
+  name: 5 · Errores de la API
+  type: folder
+  seq: 5
+
+docs:
+  content: |-
+    Todos los errores salen como ProblemDetail (RFC 9457), con `application/problem+json`. Ninguna
+    de estas peticiones crea nada.
+  type: text/markdown

@@ -1,0 +1,45 @@
+info:
+  name: Métricas de Prometheus
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/actuator/prometheus"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        // Una serie sin etiquetas o con ellas: nombre{...} valor
+        const valor = (nombre) => {
+          const linea = res.body.split("\n").find((l) => l.startsWith(`${nombre} `) || l.startsWith(`${nombre}{`));
+          return linea === undefined ? undefined : Number(linea.slice(linea.lastIndexOf(" ") + 1));
+        };
+
+        test("expone las métricas de la saga y del outbox", function () {
+          for (const nombre of ["orderflow_orders_total", "orderflow_orders_terminal_total", "orderflow_saga_duration_seconds_count"]) {
+            expect(res.body, nombre).to.include(nombre);
+          }
+        });
+
+        test("el outbox informa sus eventos pendientes", function () {
+          // order-service cuenta las filas sin publicar de outbox_event cada 5 s (ADR-021). Sale
+          // NaN si la última muestra falló o es vieja
+          expect(Number.isFinite(valor("orderflow_outbox_pending"))).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Métricas de Prometheus (RNF-08)
+
+  Lo que Prometheus raspa de order-service cada 5 s; los otros tres servicios exponen las suyas.
+  Órdenes creadas y cerradas por desenlace, duración de la saga, mensajes procesados por
+  consumidor y resultado (`ok`, `duplicate`, `retry`, `dlq`), y los eventos pendientes en el
+  outbox con su retraso (ADR-021). El dashboard de Grafana se construye con estas series.

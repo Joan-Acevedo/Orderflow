@@ -1,0 +1,48 @@
+info:
+  name: Peek de q.payment.inventory-reserved.dlq
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/v1/admin/dlq/q.payment.inventory-reserved.dlq"
+  params:
+    - name: limit
+      value: "10"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        // Con la DLQ vacía no hay nada que comprobar: el test no se registra, en vez de pasar en vacío
+        if (res.body.length > 0) {
+          test("cada mensaje trae su motivo de muerte", function () {
+            for (const muerto of res.body) {
+              expect(muerto).to.have.all.keys("messageId", "type", "deathReason", "headers", "payload", "payloadEncoding");
+              // null si llegó por el DLX nativo de la cola, que no lleva diagnóstico (ADR-012)
+              expect([null, "permanent", "retries-exhausted", "retry-unavailable"]).to.include(muerto.deathReason);
+            }
+          });
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body
+      operator: isArray
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Peek de q.payment.inventory-reserved.dlq (RF-10)
+
+  Los primeros mensajes de la DLQ, sin consumirlos: siguen ahí después. Los que copió el
+  `DeadLetterPublisher` traen los headers de diagnóstico de ADR-012: `x-death-reason`
+  (`permanent`, `retries-exhausted` o `retry-unavailable`), `x-retry-count`, la clase y el
+  mensaje de la excepción raíz, y la traza. Los que llegaron por el DLX nativo de la cola salen
+  con `deathReason: null` y sin diagnóstico.
+
+  Un mensaje envenenado de la demo sale con `deathReason: permanent` y `x-retry-count: 0`: un
+  JSON roto va a la DLQ al primer intento, sin pasar por los escalones (invariante 8).

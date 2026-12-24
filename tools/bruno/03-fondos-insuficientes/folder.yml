@@ -1,0 +1,10 @@
+info:
+  name: 3 · Fondos insuficientes, con compensación
+  type: folder
+  seq: 3
+
+docs:
+  content: |-
+    El mismo camino que la tarjeta rechazada, con `INSUFFICIENT_FUNDS`: el motivo viaja desde
+    payment-service hasta la liberación del stock (RF-09).
+  type: text/markdown

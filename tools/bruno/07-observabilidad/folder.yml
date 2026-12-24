@@ -1,0 +1,10 @@
+info:
+  name: 7 · Observabilidad
+  type: folder
+  seq: 7
+
+docs:
+  content: |-
+    Lo que raspa Prometheus y lo que mira el `--wait` del compose. Las trazas están en Jaeger: el
+    timeline del flujo feliz deja el enlace en `trazaJaeger`.
+  type: text/markdown

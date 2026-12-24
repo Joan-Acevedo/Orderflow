@@ -1,0 +1,40 @@
+info:
+  name: Cuerpo inválido → 400
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  headers:
+    - name: Idempotency-Key
+      value: bruno-cuerpo-invalido
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "eur",
+        "lines": []
+      }
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+    - expression: res.headers['content-type']
+      operator: contains
+      value: application/problem+json
+    - expression: res.body.status
+      operator: eq
+      value: "400"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Cuerpo inválido → 400
+
+  `currency` tiene que ser ISO-4217 en mayúsculas y `lines` no puede estar vacía. La validación
+  corre antes que la idempotencia, así que la clave no queda grabada.

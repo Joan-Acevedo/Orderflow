@@ -1,0 +1,37 @@
+info:
+  name: Timeline
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/v1/orders/{{ordenSinStock}}/events"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("un solo paso: de PENDING a CANCELLED por la reserva fallida", function () {
+          const pasos = res.body.map((e) => `${e.eventType} ${e.fromStatus}→${e.toStatus} ${e.outcome}`);
+          expect(pasos).to.deep.equal(["inventory.reservation_failed.v1 PENDING→CANCELLED APPLIED"]);
+        });
+
+        test("OUT_OF_STOCK dice qué falta", function () {
+          const fallo = res.body[0].event.data;
+          expect(fallo.reason).to.equal("OUT_OF_STOCK");
+          expect(fallo.missing[0].sku).to.equal(bru.getEnvVar("sku"));
+          expect(fallo.missing[0].requested).to.equal(999);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Timeline (RF-04, RF-12)
+
+  `inventory.reservation_failed.v1` trae el motivo y, por cada SKU que no alcanza, cuánto se pidió
+  y cuánto había. La reserva es todo o nada: no se aparta ninguna unidad.

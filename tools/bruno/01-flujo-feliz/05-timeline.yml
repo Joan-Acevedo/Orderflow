@@ -1,0 +1,54 @@
+info:
+  name: Timeline
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/v1/orders/{{ordenFeliz}}/events"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        // La saga entera comparte el correlationid de su primer evento (ADR-009), y cada span lo
+        // lleva como orderflow.correlation_id: con él, Jaeger encuentra la traza
+        const correlacion = res.body.length > 0 ? res.body[0].event.correlationid : undefined;
+        if (correlacion) {
+          const etiquetas = encodeURIComponent(JSON.stringify({ "orderflow.correlation_id": correlacion }));
+          const traza = `${bru.getEnvVar("jaegerUrl")}/search?service=order-service&tags=${etiquetas}`;
+          bru.setVar("trazaJaeger", traza);
+          console.log(`Traza en Jaeger: ${traza}`);
+        }
+    - type: tests
+      code: |-
+        test("la saga pasa por la reserva y el cobro, en orden", function () {
+          const pasos = res.body.map((e) => `${e.eventType} ${e.fromStatus}→${e.toStatus} ${e.outcome}`);
+          expect(pasos).to.deep.equal([
+            "inventory.reserved.v1 PENDING→INVENTORY_RESERVED APPLIED",
+            "payment.succeeded.v1 INVENTORY_RESERVED→CONFIRMED APPLIED"
+          ]);
+        });
+
+        test("todos los eventos llevan el correlationid de la saga", function () {
+          expect(res.body[0].event.correlationid).to.be.a("string").and.not.be.empty;
+          const correlaciones = new Set(res.body.map((e) => e.event.correlationid));
+          expect(correlaciones.size).to.equal(1);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Timeline (RF-12)
+
+  Los eventos que movieron la orden, con el sobre CloudEvents de cada uno. También salen los que
+  llegaron fuera de orden y se ignoraron, con `outcome` distinto de `APPLIED` (ADR-011).
+
+  El script deja en `trazaJaeger` (y en la consola) la búsqueda de la traza en Jaeger por el
+  `correlationid` de la saga: un solo trace con el POST, el outbox, los cuatro servicios y RabbitMQ
+  (ADR-019, ADR-020).
