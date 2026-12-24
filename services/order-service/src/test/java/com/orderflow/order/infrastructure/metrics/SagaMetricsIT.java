@@ -202,7 +202,6 @@ class SagaMetricsIT extends AbstractIntegrationTest {
                 motivo,
                 orden.correlationId(),
                 UUID.randomUUID().toString(),
-                null,
                 "{}");
     }
 

@@ -135,12 +135,7 @@ public class ApplySagaEventService {
      */
     private <T extends EventData> void append(SagaEventCommand command, T data) {
         EventEnvelope<T> envelope = EventEnvelope.of(
-                SOURCE,
-                "order/" + command.orderId(),
-                data,
-                command.correlationId(),
-                command.eventId(),
-                command.traceparent());
+                SOURCE, "order/" + command.orderId(), data, command.correlationId(), command.eventId());
         outbox.append(envelope, AGGREGATE_TYPE, command.orderId().toString());
     }
 }

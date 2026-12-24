@@ -134,7 +134,7 @@ class OrderTimelineIT extends AbstractIntegrationTest {
     }
 
     private static <T extends EventData> EventEnvelope<T> sobreDe(UUID orderId, T data) {
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaprueba-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     private static Message mensajeDe(EventEnvelope<?> sobre) {

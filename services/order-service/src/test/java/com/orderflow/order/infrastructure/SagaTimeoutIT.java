@@ -302,7 +302,7 @@ class SagaTimeoutIT extends AbstractIntegrationTest {
 
     private <T extends EventData> void publicar(UUID orderId, T data) {
         EventEnvelope<T> sobre =
-                EventEnvelope.of("/orderflow/test", "order/" + orderId, data, correlacionDe(orderId), null, null);
+                EventEnvelope.of("/orderflow/test", "order/" + orderId, data, correlacionDe(orderId), null);
         MessageProperties props = new MessageProperties();
         props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
         props.setMessageId(sobre.id());

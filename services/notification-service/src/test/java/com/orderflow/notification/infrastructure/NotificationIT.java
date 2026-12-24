@@ -266,7 +266,7 @@ class NotificationIT extends AbstractIntegrationTest {
     }
 
     private static <T extends EventData> EventEnvelope<T> evento(UUID orderId, T data) {
-        return EventEnvelope.of("/orderflow/order-service", "order/" + orderId, data, null, null, null);
+        return EventEnvelope.of("/orderflow/order-service", "order/" + orderId, data, null, null);
     }
 
     // ---------- publicación ----------

@@ -161,7 +161,6 @@ class RefundOnTimeoutIT extends AbstractIntegrationTest {
         // la devolución sigue en la misma saga y cuelga del vencimiento que la pidió
         assertThat(evento.get("correlationid").asText()).isEqualTo(reserva.correlationId());
         assertThat(evento.get("causationid").asText()).isEqualTo(vencimiento.id());
-        assertThat(evento.get("traceparent").asText()).isEqualTo(vencimiento.traceparent());
         assertThat(hayLapida(orderId)).isTrue();
         assertThat(marcado(vencimiento.id())).isTrue();
         assertThat(enLaDlq()).isZero();
@@ -356,7 +355,7 @@ class RefundOnTimeoutIT extends AbstractIntegrationTest {
                 List.of(new InventoryReservedV1.Line("SKU-1", 1)),
                 new BigDecimal(importe),
                 "EUR");
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazareserva-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     /** El order.timed_out.v1 que emitiría order-service al vencer la saga. */
@@ -367,8 +366,7 @@ class RefundOnTimeoutIT extends AbstractIntegrationTest {
                 new OrderTimedOutV1(orderId, Instant.now()),
                 correlationId,
                 // el vencimiento no lo causa ningún evento: lo dispara el reloj
-                null,
-                "00-trazavencimiento-01");
+                null);
     }
 
     /** El mismo cerrojo que toman el cobro y el vencimiento, en una transacción del test. */

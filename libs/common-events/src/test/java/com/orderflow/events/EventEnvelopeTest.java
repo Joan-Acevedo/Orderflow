@@ -27,7 +27,7 @@ class EventEnvelopeTest {
     void of_conPayload_derivaTypeIdYDataschemaDelEvento() {
         OrderCreatedV1 data = unaOrdenCreada();
 
-        EventEnvelope<OrderCreatedV1> envelope = EventEnvelope.of(SOURCE, "order/4f2a", data, null, null, null);
+        EventEnvelope<OrderCreatedV1> envelope = EventEnvelope.of(SOURCE, "order/4f2a", data, null, null);
 
         assertThat(envelope.type()).isEqualTo("order.created.v1");
         assertThat(envelope.id()).hasSize(26);
@@ -38,8 +38,7 @@ class EventEnvelopeTest {
 
     @Test
     void of_sinCorrelationId_iniciaLaSagaConSuPropioId() {
-        EventEnvelope<OrderCreatedV1> envelope =
-                EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null, null);
+        EventEnvelope<OrderCreatedV1> envelope = EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null);
 
         assertThat(envelope.correlationId()).isEqualTo(envelope.id());
         assertThat(envelope.causationId()).isNull();
@@ -51,7 +50,7 @@ class EventEnvelopeTest {
         String causa = Ulid.generate();
 
         EventEnvelope<OrderCreatedV1> envelope =
-                EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), correlacion, causa, null);
+                EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), correlacion, causa);
 
         assertThat(envelope.correlationId()).isEqualTo(correlacion);
         assertThat(envelope.causationId()).isEqualTo(causa);
@@ -59,8 +58,7 @@ class EventEnvelopeTest {
 
     @Test
     void canonico_conTypeQueNoCoincideConElPayload_lanzaExcepcion() {
-        EventEnvelope<OrderCreatedV1> valido =
-                EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null, null);
+        EventEnvelope<OrderCreatedV1> valido = EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null);
 
         org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
                 .isThrownBy(() -> new EventEnvelope<>(
@@ -74,15 +72,13 @@ class EventEnvelopeTest {
                         valido.dataSchema(),
                         valido.correlationId(),
                         valido.causationId(),
-                        valido.traceparent(),
                         valido.data()))
                 .withMessageContaining("no coincide");
     }
 
     @Test
     void toJson_deUnSobre_usaLosAtributosCloudEventsEnMinusculasYFechasIso() throws Exception {
-        EventEnvelope<OrderCreatedV1> envelope =
-                EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null, "00-abc-def-01");
+        EventEnvelope<OrderCreatedV1> envelope = EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null);
 
         JsonNode json = EventJson.mapper().readTree(EventJson.toJson(envelope));
 
@@ -90,7 +86,6 @@ class EventEnvelopeTest {
         assertThat(json.has("correlationid")).isTrue();
         assertThat(json.has("dataschema")).isTrue();
         assertThat(json.has("datacontenttype")).isTrue();
-        assertThat(json.get("traceparent").asText()).isEqualTo("00-abc-def-01");
         // ISO-8601 UTC, nunca epoch numérico
         assertThat(json.get("time").isTextual()).isTrue();
         assertThat(json.get("time").asText()).contains("T").endsWith("Z");
@@ -102,8 +97,7 @@ class EventEnvelopeTest {
 
     @Test
     void readEnvelope_delJsonEmitido_reconstruyeElSobreCompleto() {
-        EventEnvelope<OrderCreatedV1> original =
-                EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null, null);
+        EventEnvelope<OrderCreatedV1> original = EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null);
 
         EventEnvelope<OrderCreatedV1> leido = EventJson.readEnvelope(EventJson.toJson(original), OrderCreatedV1.class);
 
@@ -112,7 +106,7 @@ class EventEnvelopeTest {
 
     @Test
     void readEnvelope_conCamposDesconocidos_losIgnoraPorCompatibilidadHaciaDelante() {
-        String json = EventJson.toJson(EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null, null));
+        String json = EventJson.toJson(EventEnvelope.of(SOURCE, "order/4f2a", unaOrdenCreada(), null, null));
         String conExtras = json.replaceFirst("\\{", "{\"campoFuturo\":\"x\",");
 
         EventEnvelope<OrderCreatedV1> leido = EventJson.readEnvelope(conExtras, OrderCreatedV1.class);

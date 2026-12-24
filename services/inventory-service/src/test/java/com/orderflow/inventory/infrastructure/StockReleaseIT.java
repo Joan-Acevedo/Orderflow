@@ -134,7 +134,6 @@ class StockReleaseIT extends AbstractIntegrationTest {
         // la liberación sigue en la misma saga y cuelga del pago que la provocó
         assertThat(evento.get("correlationid").asText()).isEqualTo(orden.correlationId());
         assertThat(evento.get("causationid").asText()).isEqualTo(pago.id());
-        assertThat(evento.get("traceparent").asText()).isEqualTo(pago.traceparent());
         assertThat(marcado(pago.id())).isTrue();
         assertThat(enLaDlq()).isZero();
     }
@@ -206,7 +205,6 @@ class StockReleaseIT extends AbstractIntegrationTest {
                 "/orderflow/test",
                 "order/" + orderId,
                 new PaymentFailedV1(orderId, PaymentFailedV1.Reason.CARD_DECLINED, false),
-                null,
                 null,
                 null);
 
@@ -414,7 +412,7 @@ class StockReleaseIT extends AbstractIntegrationTest {
                 List.of(new OrderCreatedV1.Line(sku, qty, new BigDecimal("10.00"))),
                 new BigDecimal("10.00").multiply(BigDecimal.valueOf(qty)),
                 "EUR");
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaorden-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     /** El order.timed_out.v1 que emitiría order-service al vencer la saga. */
@@ -425,7 +423,6 @@ class StockReleaseIT extends AbstractIntegrationTest {
                 new OrderTimedOutV1(orderId, Instant.now()),
                 correlationId,
                 // el vencimiento no lo causa ningún evento: lo dispara el reloj
-                null,
                 null);
     }
 
@@ -439,8 +436,7 @@ class StockReleaseIT extends AbstractIntegrationTest {
                 new PaymentFailedV1(orderId, reason, false),
                 orden.correlationId(),
                 // la causación sería el inventory.reserved.v1, que aquí no se llega a publicar
-                Ulid.generate(),
-                "00-trazapago-01");
+                Ulid.generate());
     }
 
     /** Publica al exchange de negocio igual que lo haría el publicador del outbox. */

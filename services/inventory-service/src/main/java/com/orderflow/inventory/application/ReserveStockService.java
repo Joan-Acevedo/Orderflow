@@ -127,12 +127,12 @@ public class ReserveStockService {
 
     /**
      * Encadena el evento de salida con el de entrada: la correlación es la de la saga y la
-     * causación, el id del mensaje que se está procesando. Sin esto, la traza de una orden en
-     * Jaeger se parte en tres trozos sin relación.
+     * causación, el id del mensaje que se está procesando. La correlación filtra la saga en Jaeger
+     * ({@code orderflow.correlation_id}) y la causación dice qué evento provocó cuál.
      */
     private <T extends EventData> void append(EventEnvelope<OrderCreatedV1> incoming, UUID orderId, T data) {
-        EventEnvelope<T> envelope = EventEnvelope.of(
-                SOURCE, "order/" + orderId, data, incoming.correlationId(), incoming.id(), incoming.traceparent());
+        EventEnvelope<T> envelope =
+                EventEnvelope.of(SOURCE, "order/" + orderId, data, incoming.correlationId(), incoming.id());
         outbox.append(envelope, AGGREGATE_TYPE, orderId.toString());
     }
 }

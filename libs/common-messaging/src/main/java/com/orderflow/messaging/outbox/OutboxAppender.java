@@ -49,8 +49,7 @@ public class OutboxAppender {
     /**
      * Lo que el publicador necesita para armar el mensaje AMQP sin re-parsear el payload:
      * message_id (= id CloudEvents, la clave de deduplicación), la correlación y el contexto de
-     * traza. El contexto es el del span activo y no el campo {@code traceparent} del sobre, que no
-     * se usa para trazar (ADR-020).
+     * traza. El contexto es el del span activo (ADR-020).
      */
     private Map<String, String> amqpHeadersOf(EventEnvelope<?> envelope) {
         Map<String, String> headers = new LinkedHashMap<>();

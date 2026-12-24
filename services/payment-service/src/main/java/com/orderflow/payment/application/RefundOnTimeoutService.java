@@ -111,12 +111,7 @@ public class RefundOnTimeoutService {
      */
     private void append(EventEnvelope<OrderTimedOutV1> incoming, UUID orderId, PaymentRefundedV1 data) {
         EventEnvelope<PaymentRefundedV1> envelope = EventEnvelope.of(
-                ChargePaymentService.SOURCE,
-                "order/" + orderId,
-                data,
-                incoming.correlationId(),
-                incoming.id(),
-                incoming.traceparent());
+                ChargePaymentService.SOURCE, "order/" + orderId, data, incoming.correlationId(), incoming.id());
         outbox.append(envelope, ChargePaymentService.AGGREGATE_TYPE, orderId.toString());
     }
 }
