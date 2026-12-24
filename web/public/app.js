@@ -1,5 +1,5 @@
-// Front de prueba de OrderFlow (tarea 5.2, ADR-027). Sin framework ni build: tres vistas elegidas por
-// el hash de la URL. Todo texto que llega de la API se pinta con textContent, nunca como HTML.
+// Front de prueba de OrderFlow (tarea 5.2, ADR-027). Sin framework ni build: las vistas se eligen por
+// el hash de la URL, y la de Laboratorio está en laboratorio.js. Todo texto que llega de la API se pinta con textContent, nunca como HTML.
 'use strict';
 
 const CLIENTE = 'c0ffee00-0000-4000-8000-000000000001'; // el mismo de la demo y de Bruno
@@ -99,6 +99,11 @@ async function pedir(url, opciones) {
   return cuerpo;
 }
 
+const crearOrden = (clave, sku, cantidad, precio) => pedir('/api/v1/orders', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'Idempotency-Key': clave },
+  body: JSON.stringify({ customerId: CLIENTE, currency: DIVISA, lines: [{ sku, qty: cantidad, unitPrice: precio }] }),
+});
 const pedirStock = () => pedir('/api/v1/stock');
 const pedirEmails = (id) => pedir(`/mail/search?query=${encodeURIComponent(id)}`).then((r) => r.messages);
 
@@ -313,15 +318,7 @@ async function comprar(clave, esRepeticion) {
     }
     // Un campo vacío va como null, para que lo rechace la API y no esta página
     const numero = (campo) => (campo.value === '' ? null : Number(campo.value));
-    const orden = await pedir('/api/v1/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': clave },
-      body: JSON.stringify({
-        customerId: CLIENTE,
-        currency: DIVISA,
-        lines: [{ sku: $('sku').value, qty: numero($('cantidad')), unitPrice: numero($('precio')) }],
-      }),
-    });
+    const orden = await crearOrden(clave, $('sku').value, numero($('cantidad')), numero($('precio')));
     const yaExistia = ordenesGuardadas().includes(orden.id);
     guardarOrden(orden.id);
     avisar(yaExistia
@@ -390,17 +387,19 @@ const enElHost = (puerto) => `http://${location.hostname}:${puerto}`;
 
 function navegar() {
   const [vista, id] = location.hash.slice(1).split('/');
-  const actual = ['ordenes', 'orden'].includes(vista) ? vista : 'comprar';
-  for (const nombre of ['comprar', 'ordenes', 'orden']) {
+  const actual = ['ordenes', 'orden', 'laboratorio'].includes(vista) ? vista : 'comprar';
+  for (const nombre of ['comprar', 'ordenes', 'orden', 'laboratorio']) {
     $(`vista-${nombre}`).hidden = nombre !== actual;
   }
+  const pestana = actual === 'orden' ? 'ordenes' : actual;
   for (const enlace of document.querySelectorAll('nav a[href^="#"]')) {
-    const suya = enlace.getAttribute('href') === (actual === 'comprar' ? '#comprar' : '#ordenes');
-    enlace.toggleAttribute('aria-current', suya);
+    enlace.toggleAttribute('aria-current', enlace.getAttribute('href') === `#${pestana}`);
   }
   pararOrdenAbierta();
+  salirDelLaboratorio();
   if (actual === 'comprar') actualizarStock();
   if (actual === 'ordenes') pintarLista();
+  if (actual === 'laboratorio') entrarEnLaboratorio();
   if (actual === 'orden') {
     $('orden-abierta').replaceChildren();
     pararOrdenAbierta = seguirOrden($('orden-abierta'), id ?? '');
@@ -409,6 +408,7 @@ function navegar() {
 
 async function arrancar() {
   prepararCompra();
+  prepararLaboratorio();
   puertos = await pedir('/config.json').catch(() => null);
   if (puertos) {
     $('herramientas').append(
@@ -420,4 +420,5 @@ async function arrancar() {
   navegar();
 }
 
-arrancar();
+// Con todos los scripts ya cargados: arrancar() usa laboratorio.js
+document.addEventListener('DOMContentLoaded', arrancar);

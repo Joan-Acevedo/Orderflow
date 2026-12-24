@@ -378,7 +378,7 @@ tools/demo/demo.sh                                                 # the four fl
 
 | | |
 |---|---|
-| Demo UI: buy, follow the order, see its stock and emails (in Spanish) | <http://localhost:8180> |
+| Demo UI (in Spanish): buy, follow the order with its stock and emails, and trigger duplicates, a poison message, an open circuit and a DLQ replay | <http://localhost:8180> |
 | order-service API | <http://localhost:8181> |
 | Jaeger | <http://localhost:16686> |
 | Grafana (dashboard as home page, anonymous read-only) | <http://localhost:3000> |
