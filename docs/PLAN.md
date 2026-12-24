@@ -1132,6 +1132,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-10 | S1–S3 | ausencia de H2 en el classpath (test de arquitectura) |
 | RNF-11 | S1/S4 | `tools/demo/demo.sh` contra las imágenes del compose (4.6, en local). El job de CI que hace `docker compose up` + smoke test sigue pendiente |
 | RNF-12 | S1 | un usuario de RabbitMQ por servicio, credenciales por variables de entorno |
+| RNF-13 | S4 | `README.md` en inglés (4.7): problema, C4, secuencias, garantías, "how I broke it", capturas y resultados |
 
 ---
 
@@ -1155,16 +1156,19 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 
 - [x] `docker compose up` levanta todo y `tools/demo/demo.sh` corre los 4 flujos (4.6)
 - [ ] CI verde con los 5 jobs, badges en el README
-- [ ] README en inglés que abre con el problema, no con el stack
+- [x] README en inglés que abre con el problema, no con el stack (4.7)
 - [ ] **Traducción a inglés de los ADRs y de las plantillas de PR/issue.** Decisión del 2026-08-22:
       se construye todo en español (es más rápido razonar en tu idioma y evita traducir dos veces
       lo que va a cambiar) y se traduce en una sola pasada aquí, en el Sprint 4, junto con el README.
       `docs/PLAN.md` y `docs/AGENTS.md` se quedan en español: son documentos de trabajo, no producto.
-- [ ] Diagrama C4 nivel 2 + 2 diagramas de secuencia en Mermaid
-- [ ] Tabla explícita de garantías: *at-least-once*, idempotencia, consistencia eventual acotada, y **lo que el sistema NO garantiza**
-- [ ] Sección "how I broke it": el commit con la implementación ingenua que sí duplica el efecto
+- [x] Diagrama C4 nivel 2 + 2 diagramas de secuencia en Mermaid (4.7)
+- [x] Tabla explícita de garantías: *at-least-once*, idempotencia, consistencia eventual acotada, y **lo que el sistema NO garantiza** (4.7)
+- [x] Sección "how I broke it": el commit con la implementación ingenua que sí duplica el efecto
+      (4.7). Vive en la rama `how-i-broke-it/naive-consumer`, que **no se mergea ni se borra**: el
+      README enlaza su commit. `DuplicateDeliveryIT`, sin tocar, falla ahí con 2 efectos en vez de 1.
+      La sección suma cinco bugs reales del historial, con enlace a su arreglo
 - [ ] 9 ADRs en `docs/adr/`
-- [ ] Capturas de Jaeger, Grafana y resultados de k6
+- [x] Capturas de Jaeger, Grafana y resultados de k6 (4.7)
 - [ ] Colección de Bruno/Postman versionada
 - [ ] Video Loom de 3 minutos
 - [ ] Artículo técnico (dev.to o LinkedIn) sobre el outbox y la idempotencia
