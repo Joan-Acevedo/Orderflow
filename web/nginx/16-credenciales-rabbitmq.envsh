@@ -1,0 +1,6 @@
+#!/bin/sh
+# Calcula la cabecera con la que nginx publica en RabbitMQ (ADR-027). La imagen carga los .envsh antes de
+# rellenar la plantilla. Necesita permiso de ejecución: sin él, nginx no arranca, porque la variable
+# queda sin sustituir.
+ORDERFLOW_RABBITMQ_AUTH="$(printf '%s:%s' "$ORDERFLOW_RABBITMQ_USER" "$ORDERFLOW_RABBITMQ_PASS" | base64 | tr -d '\n')"
+export ORDERFLOW_RABBITMQ_AUTH

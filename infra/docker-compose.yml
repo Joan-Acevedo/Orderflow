@@ -222,7 +222,7 @@ services:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8184/actuator/health"]
 
   # Front de prueba (tarea 5.2, ADR-027): páginas estáticas de web/public y proxy hacia la API, el
-  # stock y la búsqueda de emails. Sin depends_on: resuelve los nombres en cada petición, y con un
+  # stock, la búsqueda de emails, las métricas y, desde la 5.3, publicar en RabbitMQ. Sin depends_on: resuelve los nombres en cada petición, y con un
   # servicio caído la página sigue abriendo y muestra el error.
   web:
     image: nginx:1.30.9-alpine
@@ -233,11 +233,15 @@ services:
       ORDERFLOW_JAEGER_UI_PORT: ${ORDERFLOW_JAEGER_UI_PORT:-16686}
       ORDERFLOW_GRAFANA_PORT: ${ORDERFLOW_GRAFANA_PORT:-3000}
       ORDERFLOW_MAILPIT_UI_PORT: ${ORDERFLOW_MAILPIT_UI_PORT:-8025}
+      # Para publicar desde el Laboratorio: se quedan en nginx
+      ORDERFLOW_RABBITMQ_USER: ${ORDERFLOW_RABBITMQ_USER:-orderflow}
+      ORDERFLOW_RABBITMQ_PASS: ${ORDERFLOW_RABBITMQ_PASS:-orderflow-local}
     ports:
       - "127.0.0.1:${ORDERFLOW_WEB_PORT:-8180}:80"
     volumes:
       - ../web/public:/usr/share/nginx/html:ro
-      - ../web/nginx:/etc/nginx/templates:ro
+      - ../web/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ../web/nginx/16-credenciales-rabbitmq.envsh:/docker-entrypoint.d/16-credenciales-rabbitmq.envsh:ro
     healthcheck:
       # 127.0.0.1 y no localhost: nginx solo escucha en IPv4
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]

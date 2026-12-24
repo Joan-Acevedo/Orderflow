@@ -12,6 +12,8 @@ server {
     set $order http://order-service:8181;
     set $inventory http://inventory-service:8182;
     set $mailpit http://mailpit:8025;
+    set $prometheus http://prometheus:9090;
+    set $rabbitmq http://rabbitmq:15672;
 
     proxy_connect_timeout 3s;
     proxy_read_timeout 15s;
@@ -50,5 +52,21 @@ server {
     location = /mail/search {
         limit_except GET { deny all; }
         proxy_pass $mailpit/api/v1/search$is_args$args;
+    }
+
+    location = /metrics/query {
+        limit_except GET { deny all; }
+        proxy_pass $prometheus/api/v1/query$is_args$args;
+    }
+
+    # Publica en orderflow.events, y en ningún otro exchange. Las credenciales las pone nginx: no llegan
+    # al navegador
+    location = /lab/publish {
+        limit_except POST { deny all; }
+        # RabbitMQ acepta el cuerpo con cualquier tipo. Exigir JSON obliga al navegador a pedir permiso
+        # (preflight) si llama otra web, y aquí nadie se lo da
+        if ($http_content_type != "application/json") { return 415; }
+        proxy_set_header Authorization "Basic ${ORDERFLOW_RABBITMQ_AUTH}";
+        proxy_pass $rabbitmq/api/exchanges/%2F/orderflow.events/publish;
     }
 }

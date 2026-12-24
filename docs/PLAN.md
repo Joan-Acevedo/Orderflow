@@ -1288,7 +1288,7 @@ El diseño está en §15. Cada tarea es un PR.
       requests que esperan a la saga sondean la orden en su script previo, con 30 s de plazo. Solo
       cubre la API de order-service: el mensaje envenenado lo sigue publicando `demo.sh`
 - [ ] Video Loom de 3 minutos
-- [ ] Front de prueba: los 11 flujos de §15.3 recorridos desde el navegador (5.1–5.3)
+- [x] Front de prueba: los 11 flujos de §15.3 recorridos desde el navegador (5.1–5.3)
 - [ ] Artículo técnico (dev.to o LinkedIn) sobre el outbox y la idempotencia
 - [x] Cobertura de `domain` ≥ 85 %: entre el 95,8 % y el 100 % de líneas en el último build (§7.4).
       Se cumple, pero ningún umbral lo exige, porque el job `coverage` quedó fuera de alcance
@@ -1312,8 +1312,8 @@ Construir bien estas piezas ahora es lo que hace que Reservo (el flagship) salga
 
 ## 15. Front de prueba (Sprint 5)
 
-> **Estado:** aprobado el 2026-12-24. Hechas la 5.1 (ADR-027 y `GET /api/v1/stock`) y la 5.2
-> (contenedor `web` con **Comprar** y **Mis órdenes**). Falta la 5.3, el **Laboratorio**.
+> **Estado:** aprobado y terminado el 2026-12-24: 5.1 (ADR-027 y `GET /api/v1/stock`), 5.2 (contenedor
+> `web` con **Comprar** y **Mis órdenes**) y 5.3 (**Laboratorio**).
 
 ### 15.1 Motivo, objetivo y límites
 
@@ -1332,16 +1332,16 @@ administración de catálogo. Tampoco sustituye a Grafana ni a Jaeger: enlaza co
 
 ### 15.2 Cómo se construye
 
-**Un contenedor `web` con nginx**, que sirve tres archivos estáticos (`index.html`, `app.js`,
-`styles.css`) y reenvía las llamadas a la red del compose. Puerto `127.0.0.1:8180`, configurable con
+**Un contenedor `web` con nginx**, que sirve archivos estáticos (`index.html`, `app.js`,
+`laboratorio.js`, `styles.css`) y reenvía las llamadas a la red del compose. Puerto `127.0.0.1:8180`, configurable con
 `ORDERFLOW_WEB_PORT`. HTML y JavaScript sin framework ni paso de build: no entra Node en el repo.
 
 | Ruta del front | Destino | Para qué |
 |---|---|---|
 | `/api/v1/orders`, `/api/v1/admin/dlq` | order-service | órdenes, timeline, DLQ y replay |
 | `/api/v1/stock` | inventory-service | stock disponible y reservado (**endpoint nuevo**) |
-| `/mail/` | API de Mailpit, solo lectura | emails de cada orden |
-| `/metrics/` | API de consultas de Prometheus, solo lectura | outbox pendiente, circuito, duplicados, colas |
+| `/mail/search` | API de Mailpit, solo lectura | emails de cada orden |
+| `/metrics/query` | API de consultas de Prometheus, solo lectura | outbox pendiente, circuito, duplicados, colas |
 | `POST /lab/publish` | API de management de RabbitMQ, solo publicar en `orderflow.events` | mensaje duplicado y envenenado |
 
 Decisiones:
@@ -1350,7 +1350,8 @@ Decisiones:
   ve. inventory-service ya tiene servidor web para actuator; se añade un `GET` que lee su propia
   base (invariante 5). El resto usa lo que existe.
 - **Las credenciales de RabbitMQ no llegan al navegador.** Las añade nginx desde variables de
-  entorno (invariante 9), y solo en la ruta de publicar.
+  entorno (invariante 9), y solo en la ruta de publicar. Esa ruta exige `Content-Type: application/json`,
+  para que otra web abierta en el mismo navegador no pueda publicar.
 - **"Mis órdenes" se guarda en el navegador** (`localStorage`). La API no lista órdenes y no se
   añade: nadie más lo necesita.
 - **El front no para contenedores.** Haría falta darle el socket de Docker, que equivale a control
