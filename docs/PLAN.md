@@ -601,7 +601,7 @@ La copia no lleva el historial del broker (`x-death`…): RabbitMQ 4 descarta el
 
 **Circuit breaker** (Resilience4j, ADR-014) alrededor del cliente del gateway en `payment-service`: `slidingWindowSize=20`, `failureRateThreshold=50`, `waitDurationInOpenState=10s`, `permittedNumberOfCallsInHalfOpenState=3`. Cuenta como fallo lo que dice que el gateway no está sano (el timeout y las excepciones); una tarjeta rechazada es la respuesta de un gateway sano y no cuenta. Con el circuito **abierto** el gateway devuelve `GatewayOutcome.NotAttempted`, que se trata como transitorio → el mensaje va al escalón de retry en vez de martillar el gateway. Métrica `resilience4j.circuitbreaker.state{name, state}` desde la 3.5; el panel de Grafana, con la 4.3.
 
-**Administración de la DLQ (RF-10, ADR-013):** la DLQ **no tiene consumidor** (así se acumula y se ve en métricas y alertas). El endpoint vive en `order-service`, el único con HTTP, y administra las cuatro DLQ. El mecanismo está en `common-messaging` (`DeadLetterBrowser`, `DeadLetterReplayer`). Las dos rutas solo aceptan colas `*.dlq` (400 si no) y responden 404 si la cola no existe.
+**Administración de la DLQ (RF-10, ADR-013):** la DLQ **no tiene consumidor** (así se acumula y se ve en métricas y alertas). El endpoint vive en `order-service`, el que tiene la API, y administra las cuatro DLQ. El mecanismo está en `common-messaging` (`DeadLetterBrowser`, `DeadLetterReplayer`). Las dos rutas solo aceptan colas `*.dlq` (400 si no) y responden 404 si la cola no existe.
 
 - `GET /api/v1/admin/dlq/{queue}?limit=10` (máx. 100) → *peek* vía API HTTP de management de RabbitMQ (`ackmode=ack_requeue_true`). Devuelve, en el orden de la cola, `messageId`, `type`, `deathReason` (null en los que llegaron por el DLX nativo), todos los headers y el payload. No consume: los mensajes vuelven a su sitio marcados como `redelivered`.
 - `POST /api/v1/admin/dlq/{queue}/replay?count=1` (máx. 100) → `basicGet(autoAck=false)` → copia confirmada (confirm + `mandatory`) a `orderflow.retry-return` con rk `q.<cola>` → `basicAck`. Va **solo a la cola que falló**: republicar a `x-original-*` lo repartiría a todos los consumidores de ese `type`. La copia pierde el diagnóstico y el historial del broker, lleva `x-retry-count=0` y `x-replayed-at`, y conserva `message_id`, `type`, `traceparent` y `x-original-*`. Si el broker no acepta la copia: `basicNack(requeue=true)`, el replay se para y se responde 503 con lo ya republicado. Si el proceso muere entre el confirm y el ack, el mensaje queda en la cola de trabajo y en la DLQ: **la idempotencia lo cubre**. Documentado en ADR-013, no escondido.
@@ -690,7 +690,7 @@ orderflow/
 │   └── k6/                        # create-orders.js + prometheus.js + run.sh (ADR-023)
 └── docs/
     ├── PLAN.md  AGENTS.md  carga-k6.md
-    ├── adr/ADR-000..026.md
+    ├── adr/ADR-000..027.md
     └── img/                       # capturas de Jaeger, Grafana, k6
 ```
 
@@ -1279,7 +1279,7 @@ El diseño está en §15. Cada tarea es un PR.
       La sección suma cinco bugs reales del historial, con enlace a su arreglo
 - [x] 9 ADRs en `docs/adr/` (4.9). Los nueve previstos, de ADR-000 a ADR-008, están escritos.
       ADR-006 (semántica de entrega) y ADR-008 (versionado) fueron los últimos. Por el camino
-      salieron 18 más: hoy hay 27
+      salieron 18 más, y uno con el front (ADR-027): hoy hay 28
 - [x] Capturas de Jaeger, Grafana y resultados de k6 (4.7)
 - [x] Colección de Bruno/Postman versionada (4.8). Es de Bruno, en YAML de OpenCollection, en
       `tools/bruno/` (ADR-025): 24 requests con aserciones, que la CLI corre contra el compose sin la
@@ -1311,7 +1311,8 @@ Construir bien estas piezas ahora es lo que hace que Reservo (el flagship) salga
 
 ## 15. Front de prueba (Sprint 5)
 
-> **Estado:** aprobado el 2026-12-24. Sin código todavía: empieza con la 5.1.
+> **Estado:** aprobado el 2026-12-24. Hecha la 5.1: ADR-027 y `GET /api/v1/stock`. El front en sí
+> llega con la 5.2.
 
 ### 15.1 Motivo, objetivo y límites
 
