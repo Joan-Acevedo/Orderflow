@@ -38,7 +38,7 @@ incompatible change to an event record without a new version breaks the build.
 
 ```mermaid
 flowchart LR
-    client["Client<br/>curl · k6 · demo.sh"] -->|"POST /api/v1/orders<br/>Idempotency-Key"| OS
+    client["Client<br/>curl · Bruno · k6 · demo.sh"] -->|"POST /api/v1/orders<br/>Idempotency-Key"| OS
 
     OS["order-service<br/>REST API · saga state<br/>DLQ admin"]
     MQ{{"RabbitMQ 4.3<br/>orderflow.events<br/>retry tiers · DLQs"}}
@@ -390,6 +390,21 @@ curl -s -X POST http://localhost:8181/api/v1/orders \
 curl -s http://localhost:8181/api/v1/orders/<id>/events
 ```
 
+Or explore the API with the [Bruno](https://www.usebruno.com/) collection in
+[`tools/bruno/`](tools/bruno/): open the folder in Bruno and pick the `local` environment. It
+walks the happy path with its idempotency, the three failed outcomes (two of them compensated),
+the API errors, DLQ admin and the actuator. Requests that wait for the saga poll the order before they
+are sent, so what you see is the outcome. Every request checks what it shows, and the whole
+collection runs from the terminal
+([ADR-025](docs/adr/ADR-025-coleccion-de-bruno-en-yaml-que-espera-a-la-saga.md)):
+
+```bash
+cd tools/bruno && npx --yes @usebruno/cli@4.4.0 run -r --env local --exclude-tags modifica-broker
+```
+
+That runs 23 requests in about 5 s. The tag leaves out the one request that changes the broker: a
+DLQ replay.
+
 The payment simulator decides by amount, so every outcome can be reproduced: `.13` is a declined
 card, `.77` is insufficient funds, and `.99` and amounts above 5000 exercise the retry tiers and the
 circuit breaker
@@ -421,7 +436,7 @@ services/
 e2e-tests/            the four services in one JVM, the happy path and the chaos suite
 contracts/            JSON Schema of every event, versioned in the type (order.created.v1)
 infra/                compose, Postgres init, Prometheus rules, Grafana dashboards
-tools/                demo.sh, k6, git hooks
+tools/                demo.sh, Bruno collection, k6, git hooks
 docs/                 ADRs, plan, load report
 ```
 
@@ -455,6 +470,7 @@ in Spanish for now, and an English pass is planned.
 | [022](docs/adr/ADR-022-email-at-least-once-dentro-de-la-transaccion-del-consumidor.md) | Emails are at-least-once, sent inside the consumer's transaction |
 | [023](docs/adr/ADR-023-carga-en-modelo-abierto-con-k6-y-la-saga-al-dia-como-umbral.md) | Load in an open model, sustained only if the saga keeps up |
 | [024](docs/adr/ADR-024-imagenes-con-dockerfile-multi-etapa-y-demo-contra-el-compose.md) | A multi-stage Dockerfile, and the demo runs against those images |
+| [025](docs/adr/ADR-025-coleccion-de-bruno-en-yaml-que-espera-a-la-saga.md) | The API collection is Bruno in YAML, and it waits for the saga before asserting |
 
 ## AI-assisted development setup
 
