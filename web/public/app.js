@@ -264,10 +264,10 @@ function resultadoPrevisto(centimos) {
 }
 
 function actualizarPrevisto() {
-  // Más de dos decimales en el precio los rechaza la API; los de la cantidad los descarta sin avisar
+  // Los mismos límites que la API: precio con dos decimales como mucho y cantidad entera
   const precioValido = /^\d+(\.\d{1,2})?$/.test($('precio').value);
-  const centimos = Math.round(Number($('precio').value) * 100) * Math.trunc(Number($('cantidad').value));
-  $('previsto').textContent = precioValido && centimos > 0
+  const centimos = Math.round(Number($('precio').value) * 100) * Number($('cantidad').value);
+  $('previsto').textContent = precioValido && Number.isInteger(Number($('cantidad').value)) && centimos > 0
     ? `Total ${dinero(centimos / 100, DIVISA)}: ${resultadoPrevisto(centimos)}`
     : 'Con estos datos, la API debe rechazar la compra.';
 }
