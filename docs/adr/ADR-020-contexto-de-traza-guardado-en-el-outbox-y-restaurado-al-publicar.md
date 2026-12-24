@@ -124,6 +124,7 @@ ese sentido, se decide con el versionado de eventos (ADR-008, tarea 4.9).
   un dato personal, ese dato acaba en `outbox_event.headers`, que se conserva.
 - **El campo `traceparent` del sobre sigue muerto.** Siempre es `null` y los consumidores lo siguen
   copiando de un evento al siguiente. Queda documentado en `EventEnvelope`.
+  *(Se quitó en la 4.9, ADR-008.)*
 - **`common-messaging` depende de la API de Micrometer Tracing** (`micrometer-tracing`), sin el
   puente. Es un jar de interfaces y lo trae Boot en su BOM.
 - **Sin trazado, el mensaje sale sin `traceparent`.** Antes, el campo del sobre se copiaba al
@@ -133,6 +134,7 @@ ese sentido, se decide con el versionado de eventos (ADR-008, tarea 4.9).
 
 - **Cuando la 4.9 decida el versionado de eventos (ADR-008)**: el campo `traceparent` del sobre se
   quita en una `.v2` o pasa a ser el contexto en el que nació el evento (alternativa E).
+  *(Resuelto en la 4.9: se quitó, sin `.v2`. ADR-008.)*
 - **Si se instrumenta JDBC** (`datasource-micrometer`): el `UPDATE published_at` saldría como un
   span más y la negativa del commit del lote se vería en Jaeger.
 - **Si el publicador pasa a enviar el lote en un solo envío**: un mensaje con varios padres ya no

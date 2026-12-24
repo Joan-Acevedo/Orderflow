@@ -134,6 +134,7 @@ cuatro servicios, incluido `payment-service`, que lo excluye a propósito (ADR-0
 
 - **Al cerrar la 4.2.** Hay que decidir si el campo `traceparent` del sobre sigue teniendo sentido
   cuando el outbox guarde y restaure el contexto, o si se quita del contrato con una `.v2` (ADR-008).
+  *(Resuelto en la 4.9: se quitó sin `.v2`, porque nunca viajó con valor. ADR-008.)*
 - **Si la 4.5 mide que el trazado pesa en el p95 del POST.** Entonces toca bajar el muestreo. El
   flag de muestreado viaja en el `traceparent`, así que los consumidores respetan la decisión del
   productor. *(La 4.5 lo midió a 500 órdenes/min: 12,7 ms con el muestreo al 100 % y 12,6 ms al 0 %.

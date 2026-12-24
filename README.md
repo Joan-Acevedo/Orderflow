@@ -31,8 +31,12 @@ test.
 A fifth test holds the contracts together:
 [`ContractComplianceTest`](libs/common-events/src/test/java/com/orderflow/events/ContractComplianceTest.java)
 serializes an instance of every event type and validates it against its JSON Schema in
-[`contracts/`](contracts/). It also fails if a type has no schema or a schema has no type, so an
-incompatible change to an event record without a new version breaks the build.
+[`contracts/`](contracts/). It also fails if a type has no schema or a schema has no type, so a
+record and its schema cannot drift apart. It does not catch an incompatible change made to both at
+once. Review stops that one, under the versioning rules of
+[ADR-008](docs/adr/ADR-008-version-en-el-type-y-gemelos-con-el-mismo-id.md): only a change that is
+incompatible for the reader gets a `.v2`, and during the transition both versions of a fact share
+one `id`, so the idempotent consumer keeps a single one.
 
 ## Architecture
 
@@ -174,6 +178,8 @@ order
   makes the effect idempotent. If a publisher confirm is lost, the event is published again, on
   purpose ([ADR-002](docs/adr/ADR-002-outbox-transaccional-y-skip-locked.md),
   [ADR-003](docs/adr/ADR-003-estrategia-de-idempotencia.md)).
+  [ADR-006](docs/adr/ADR-006-al-menos-una-vez-con-efecto-idempotente.md) lists the five ways a
+  message gets repeated here, and which tests provoke them.
 - **Ordering.** Neither global nor per order. `SKIP LOCKED`, backoff and retry tiers all reorder
   events, and consumers are written to tolerate it.
 - **Exactly-once emails.** An email cannot commit with a database row. If the process dies between
@@ -453,7 +459,9 @@ in Spanish for now, and an English pass is planned.
 | [003](docs/adr/ADR-003-estrategia-de-idempotencia.md) | Dedupe by `(consumer_name, message_id)` in the effect's transaction |
 | [004](docs/adr/ADR-004-coreografia-con-agregador-de-estado.md) | Choreography, with `order-service` observing instead of commanding |
 | [005](docs/adr/ADR-005-un-escalon-de-retry-es-una-cola.md) | One queue per retry tier, with a fixed TTL |
+| [006](docs/adr/ADR-006-al-menos-una-vez-con-efecto-idempotente.md) | At-least-once on every hop, an idempotent effect, and no exactly-once or ordering promise |
 | [007](docs/adr/ADR-007-una-base-de-datos-por-servicio.md) | One database per service, in a single Postgres instance |
+| [008](docs/adr/ADR-008-version-en-el-type-y-gemelos-con-el-mismo-id.md) | The version lives in the `type`; only reader-breaking changes get a `.v2`, whose twin shares the `id` |
 | [009](docs/adr/ADR-009-contexto-de-saga-en-los-eventos.md) | Each saga event carries the context the next step needs |
 | [010](docs/adr/ADR-010-clasificacion-de-errores.md) | One classifier decides what is retried; when in doubt, it is transient |
 | [011](docs/adr/ADR-011-eventos-adelantados-y-tardios-en-la-saga.md) | Early events are retried, late ones are ignored |
@@ -507,8 +515,12 @@ written down where a tool can enforce them.
   is lost, but setting `spring.rabbitmq.connection-timeout` is still pending.
 - The chaos suite stops containers and closes Spring contexts. A `docker kill` of a service
   container, now that images exist, is still pending, and so is a CI smoke test of the images.
-- Next evolutions: quorum queues, Spring Boot 4 (ADR-000), and ADRs for delivery semantics and
-  event versioning.
+- Nothing in the build checks that a listener goes through `IdempotentHandler` (invariant 2). The
+  payment simulator does not dedupe a repeated charge by `orderId`, as a real provider would
+  ([ADR-006](docs/adr/ADR-006-al-menos-una-vez-con-efecto-idempotente.md)).
+- Next evolutions: quorum queues, Spring Boot 4 (ADR-000), and a CI check that compares each
+  published schema with the one on `main`
+  ([ADR-008](docs/adr/ADR-008-version-en-el-type-y-gemelos-con-el-mismo-id.md)).
 
 ## Stack
 

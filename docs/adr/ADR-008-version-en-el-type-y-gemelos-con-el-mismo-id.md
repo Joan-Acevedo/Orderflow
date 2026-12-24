@@ -59,7 +59,7 @@ todavía no se ha actualizado, o uno actualizado que recibe un mensaje de antes 
 |---|---|---|
 | Añadir un campo a `data` | **Sí.** El DTO y el schema cambian en el mismo PR. | El lector viejo lo ignora. El record no lo valida como obligatorio, porque el lector nuevo recibirá mensajes viejos sin él. |
 | Añadir o quitar un atributo de extensión del sobre que nadie lee | **Sí** | CloudEvents pide ignorar las extensiones desconocidas, y `EventJson` lo hace. |
-| Quitar o renombrar un campo de `data`, o cambiar su tipo, formato o unidad | No → `.v2` | El constructor del record lo rechaza, o el lector lee otra cosa. |
+| Quitar o renombrar un campo de `data`, o cambiar su tipo, formato o unidad | No → `.v2` | El constructor del record lo rechaza, o el lector lee otra cosa: un booleano ausente se lee `false` sin error. |
 | Cambiar el significado de un campo sin tocar su forma | No → `.v2` | El schema pasa y el lector se equivoca sin enterarse. |
 | Añadir un valor a un enum (`payment.failed.v1.reason`, `inventory.reservation_failed.v1.reason`) | No → `.v2` | El lector viejo manda a la DLQ cada evento que lo lleve. |
 | Pasar a opcional un campo obligatorio | No → `.v2` | El record del lector lo exige. |
@@ -82,12 +82,13 @@ Lo comprueban `OrderTimelineIT` (`saga_gemeloDeUnaVersionQueNoConoce_noImpideApl
 `NotificationIT`.
 
 **4. Las reglas de la tabla quedan atadas a cómo lee el mapper.** `EventCompatibilityTest`
-(common-events) comprueba cuatro cosas:
+(common-events) comprueba cinco cosas:
 
 - que un campo nuevo en `data` se ignora;
 - que una extensión del sobre se ignora;
 - que un valor de enum desconocido se rechaza;
-- que un campo obligatorio ausente se rechaza.
+- que un campo obligatorio ausente se rechaza;
+- que un booleano ausente se lee `false` sin avisar. Por eso quitarlo también es incompatible.
 
 Si alguien activa `FAIL_ON_UNKNOWN_PROPERTIES` o `READ_UNKNOWN_ENUM_VALUES_AS_NULL`, el build se
 lo dice. Ningún test detecta un cambio incompatible hecho a la vez en el DTO y el schema. Eso lo

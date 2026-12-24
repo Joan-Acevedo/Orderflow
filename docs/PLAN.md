@@ -212,10 +212,12 @@ Dead letters (sin consumidor: se acumulan y se ven en métricas)
   "dataschema": "orderflow://contracts/order.created.v1.json",
   "correlationid": "01J8Z...",            // extensión: mismo valor en toda la saga
   "causationid": "01J8Y...",              // extensión: id del evento que provocó este
-  "traceparent": "00-<trace>-<span>-01",  // extensión: W3C trace context
   "data": { }
 }
 ```
+
+*(Corregido en la 4.9, ADR-008: el sobre llevaba la extensión `traceparent`. Siempre era `null` y
+se quitó. La traza viaja en el header `traceparent` de AMQP, ADR-019.)*
 
 - `id` viaja también como `message_id` de AMQP → es la clave de deduplicación.
 - `type` es la **routing key**. Formato `<agregado>.<hecho>.v<n>` en minúsculas.
@@ -238,10 +240,34 @@ Dead letters (sin consumidor: se acumulan y se ven en métricas)
 
 ### 3.3 Versionado y compatibilidad (ADR-008)
 
-- El `.v1` va **en el `type`**. Un consumidor se enlaza a `order.created.*` si acepta cualquier versión, o a `order.created.v1` si es estricto.
+- El `.v1` va **en el `type`**. Un consumidor se enlaza a `order.created.*` si acepta cualquier versión, o a `order.created.v1` si es estricto. *(Corregido en la 4.9: con dos `id`, un consumidor que acepte las dos versiones aplica el hecho dos veces. Ver abajo.)*
 - **Cambio compatible** (añadir campo opcional): NO se sube versión.
 - **Cambio incompatible** (quitar/renombrar campo, cambiar tipo o semántica): nueva versión `.v2`; el productor publica **ambas** durante la transición, los consumidores migran uno a uno, y se retira `.v1` cuando nadie la consume.
-- JSON Schema de cada evento en `/contracts/<type>.json`. Un test valida que **todo** evento emitido cumple su schema → un cambio incompatible sin nueva versión rompe el build.
+- JSON Schema de cada evento en `/contracts/<type>.json`. Un test valida que **todo** evento emitido cumple su schema → un cambio incompatible sin nueva versión rompe el build. *(Corregido en la 4.9: el test compara el DTO con el schema del mismo commit. Si los dos cambian a la vez, pasa.)*
+
+**Cómo quedó en la 4.9 (ADR-008).**
+
+- **Qué es compatible.** Se juzga desde el lector: un consumidor sin actualizar, o uno actualizado
+  que recibe un mensaje de antes, desde un escalón o desde la DLQ.
+  - Añadir un campo a `data` es compatible, y el record no lo exige no nulo.
+  - Quitar o renombrar un campo, cambiar su tipo o su significado, pasar a opcional uno
+    obligatorio o añadir un valor a un enum es incompatible y va a `.v2`. Con un enum, el lector
+    viejo manda a la DLQ cada evento que traiga el valor nuevo.
+- **La transición.** El productor escribe `.v1` y `.v2` en la misma transacción, **con el mismo `id`
+  de sobre**. Un consumidor puede aceptar las dos. La primera que llega produce el efecto, y la
+  segunda es un duplicado para `processed_message`. Así ningún orden de despliegue pierde ni
+  duplica un hecho. La precondición es que un consumidor descarte sin marca los tipos que no
+  maneja, como ya hacen la saga y notification.
+- **Lo que para un cambio incompatible sin `.v2`** es la revisión del diff de `contracts/`, no un
+  test. `EventCompatibilityTest` (common-events) ata las reglas al mapper: un campo o una extensión
+  desconocidos se ignoran, un valor de enum desconocido o un campo obligatorio ausente se
+  rechazan, y un booleano ausente se lee `false` sin avisar. `OrderTimelineIT` comprueba que un
+  gemelo `.v2` que la saga no conoce no bloquea el `.v1` con el mismo `id`.
+- **El `traceparent` del sobre se quitó, sin `.v2`.** Con `NON_NULL` nunca se había serializado, y
+  un mensaje que lo traiga se sigue leyendo.
+- **Límites.** Mientras dura una transición, el `id` es único por hecho y no por mensaje, lo que
+  estira la letra de CloudEvents. ADR-009 añadió `amount` y `currency` como no nulos, a medias
+  según esta regla; no hizo daño porque no había nada desplegado.
 
 ---
 
@@ -499,6 +525,26 @@ El orden importa: la marca y el efecto **comitean juntos**. Si el efecto falla, 
     se recuperan con el replay.
   - Mailpit no cuenta en `SMTPRejected` los rechazos de su modo chaos, así que los tests miran el
     contador de fallos del consumidor.
+
+**Cómo quedó en la 4.9 (ADR-006).** La semántica de punta a punta queda escrita en un solo sitio:
+cada salto entrega al menos una vez, y el efecto en la base de datos del consumidor ocurre una vez
+por `(consumidor, message_id)`. No se promete exactly-once ni orden. Un efecto que sale de la base
+de datos (el email, el cobro) es al menos una vez.
+
+- **Los cinco caminos por los que se repite un mensaje.** Todos menos el tercero tienen un test que
+  los provoca:
+  1. el confirm del outbox perdido;
+  2. la caída entre el commit y el ack;
+  3. la copia a un escalón o a la DLQ confirmada con el ack perdido;
+  4. el replay que muere antes del `basicAck`;
+  5. el reenvío manual.
+- **Lo que deja escrito como coste:**
+  - nada en el build comprueba que un listener pase por `IdempotentHandler`;
+  - la segunda capa de idempotencia es distinta en cada handler, y cuenta cuando se programe la
+    purga;
+  - el simulador de pagos no deduplica por `orderId`, como haría un proveedor real;
+  - "no se pierde" depende del disco de un solo nodo de RabbitMQ;
+  - un mensaje en la DLQ no está entregado.
 
 **Configuración obligatoria del listener:**
 
@@ -854,7 +900,7 @@ Piezas:
 
 - **La pieza 3.** `OutboxAppender` guarda en `outbox_event.headers` el contexto del span activo con el `Propagator` de Micrometer: el del POST, el del consumo que produjo el evento o el del job de timeout. `OutboxPublisher` abre por cada fila un span `outbox publish <event_type>` con ese contexto como padre, y lo deja activo durante el envío y el publisher confirm. El span de envío de Spring AMQP cuelga de él. Una orden confirmada es una sola traza de 13 spans con raíz en `POST /api/v1/orders`.
 - **El tramo del outbox se ve.** El span cubre el confirm: si no llega, sale en rojo, y cada reintento es otro span bajo el mismo padre. Lleva `orderflow.correlation_id`, el id de la fila, el tipo de evento y el número de intento.
-- **Lo que no cambia.** Ni código ni configuración en los servicios: todo está en `common-messaging`, que expone la API de `micrometer-tracing`. Con el trazado apagado (los IT de cada servicio) Boot sigue dando el tracer, pero su propagador no escribe nada: no se guarda contexto. Los headers de traza guardados no se copian al mensaje: el `traceparent` del mensaje lo sigue escribiendo Spring AMQP. El campo `traceparent` del sobre no se usa para trazar y se decide en ADR-008.
+- **Lo que no cambia.** Ni código ni configuración en los servicios: todo está en `common-messaging`, que expone la API de `micrometer-tracing`. Con el trazado apagado (los IT de cada servicio) Boot sigue dando el tracer, pero su propagador no escribe nada: no se guarda contexto. Los headers de traza guardados no se copian al mensaje: el `traceparent` del mensaje lo sigue escribiendo Spring AMQP. El campo `traceparent` del sobre no se usa para trazar y se decide en ADR-008. *(Se quitó en la 4.9: ADR-008.)*
 - **La traza nunca impide escribir ni publicar.** Si leer el contexto o abrir el span falla, la fila se guarda sin contexto o el span empieza una traza, con un WARN. Una fila con headers corruptos falla como cualquier otra, con backoff, sin deshacer el lote.
 - **La prueba.** `OutboxTracePropagationIT` (common-messaging) usa un tracer de OpenTelemetry real y la instrumentación de Spring AMQP. Comprueba el padre del span del outbox y del envío; la raíz cuando la fila no trae contexto o lo trae ilegible, aunque el hilo tenga otro span activo; el error y el reintento cuando el confirm no llega; que una fila con headers `null` no deshace el lote, y que el contexto guardado no se copia al mensaje. `TracePropagationIT` (e2e) comprueba además que la saga es una sola traza con raíz en el POST, y qué span cuelga de cuál en cada salto.
 - **Límites.** Una saga que vence es dos trazas: `order.timed_out` cuelga del job de timeout y no del POST, y un barrido mete en esa traza todas las órdenes que vence. El span del outbox empieza cuando su padre ya terminó. Una caída larga del broker deja una traza igual de larga.
@@ -1129,7 +1175,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 | RNF-06 | S4 | `tools/k6/create-orders.js` (p95 del POST < 200 ms) + `docs/carga-k6.md` |
 | RNF-07 | S4 | `TracePropagationIT` (e2e-tests) + `OutboxTracePropagationIT` (common-messaging) + captura de Jaeger en el README |
 | RNF-08 | S4 | `SagaMetricsIT` (order-service) + `OutboxMetricsIT` (common-messaging) + `PrometheusRulesIT` y `MetricsContractIT` (e2e-tests) + JSON del dashboard + captura de Grafana |
-| RNF-09 | S1 | `ContractComplianceTest` |
+| RNF-09 | S1/S4 | `ContractComplianceTest` + `EventCompatibilityTest` (las reglas de compatibilidad de ADR-008 atadas al mapper) |
 | RNF-10 | S1–S3 | ausencia de H2 en el classpath (test de arquitectura) |
 | RNF-11 | S1/S4 | `tools/demo/demo.sh` contra las imágenes del compose (4.6, en local). El job de CI que hace `docker compose up` + smoke test sigue pendiente |
 | RNF-12 | S1 | un usuario de RabbitMQ por servicio, credenciales por variables de entorno |
@@ -1168,7 +1214,9 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
       (4.7). Vive en la rama `how-i-broke-it/naive-consumer`, que **no se mergea ni se borra**: el
       README enlaza su commit. `DuplicateDeliveryIT`, sin tocar, falla ahí con 2 efectos en vez de 1.
       La sección suma cinco bugs reales del historial, con enlace a su arreglo
-- [ ] 9 ADRs en `docs/adr/`
+- [x] 9 ADRs en `docs/adr/` (4.9). Los nueve previstos, de ADR-000 a ADR-008, están escritos.
+      ADR-006 (semántica de entrega) y ADR-008 (versionado) fueron los últimos. Por el camino
+      salieron 17 más: hoy hay 26
 - [x] Capturas de Jaeger, Grafana y resultados de k6 (4.7)
 - [x] Colección de Bruno/Postman versionada (4.8). Es de Bruno, en YAML de OpenCollection, en
       `tools/bruno/` (ADR-025): 24 requests con aserciones, que la CLI corre contra el compose sin la

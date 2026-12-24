@@ -23,16 +23,19 @@ Lo que existe:
 - **Efectos fuera de la base de datos.** El email (ADR-022) y el cobro al gateway, que lleva el
   `orderId` como clave de idempotencia (`ChargeRequest`).
 
-En este sistema, un mensaje se puede repetir por cinco caminos. Todos están provocados en algún test:
+En este sistema, un mensaje se puede repetir por cinco caminos. Cuatro tienen un test que los
+provoca; el tercero, no:
 
 1. **El confirm del outbox no llega, o el proceso muere entre el confirm y el commit del lote.** La
-   fila sigue pendiente y se publica otra vez (`OutboxPublisherIT`, `BrokerRestartChaosIT`).
+   fila sigue pendiente y se publica otra vez. `OutboxPublisherIT` cierra el canal antes del confirm.
+   `DuplicateMessageChaosIT` vuelve a publicar a mano lo que el publicador repetiría.
 2. **El consumidor muere entre su commit y el ack.** El broker lo entrega de nuevo
    (`ConsumerCrashChaosIT`).
 3. **La copia a un escalón o a la DLQ queda confirmada, pero el ack del original se pierde.** Quedan
-   dos copias del mensaje.
+   dos copias del mensaje. Ningún test lo provoca. Para el consumidor es el camino 2: el mismo
+   mensaje llega dos veces.
 4. **El replay de la DLQ confirma la copia y muere antes del `basicAck`.** El mensaje queda en la
-   cola de trabajo y en la DLQ (ADR-013).
+   cola de trabajo y en la DLQ (ADR-013). `DeadLetterReplayerTest` hace fallar ese ack.
 5. **Alguien vuelve a mandar un mensaje que ya se procesó.** `DuplicateDeliveryIT` lo hace 50 veces
    en paralelo y obtiene una sola reserva.
 
@@ -96,8 +99,8 @@ sería un plugin más que mantener, el mismo motivo que pesó contra el retraso 
 - **Un solo mecanismo absorbe los cinco caminos,** y también uno que nadie haya previsto. El retry,
   la DLQ y el replay pueden ser pesimistas, confirmar la copia antes del ack, porque duplicar es
   inocuo.
-- **Cada afirmación del README se puede comprobar.** Los duplicados se cuentan en Prometheus y cada
-  camino tiene un test que lo provoca.
+- **Cada afirmación del README se puede comprobar.** Los duplicados se cuentan en Prometheus, y
+  cuatro de los cinco caminos tienen un test que los provoca.
 
 **Negativas**
 
