@@ -45,7 +45,7 @@ Esos cuatro mecanismos **son** el proyecto. Todo lo demás (el CRUD de órdenes,
 | Carga | k6 (contenedor, no instalación local) | — |
 | Calidad | Spotless (palantir-java-format) + JaCoCo + ArchUnit | — |
 | CI | GitHub Actions | — |
-| Secretos | Gitleaks en CI | — |
+| Secretos | Gitleaks en CI *(fuera de alcance, §9)* | — |
 
 ### 1.1 Decisión tomada: Spring Boot 3.5.16 y Gradle 8.14.5
 
@@ -799,6 +799,20 @@ JaCoCo con umbrales **por módulo**, no globales:
 
 No se persigue el 100 %: la configuración de Spring y los DTOs no aportan valor cubiertos.
 
+**Cómo quedó al cerrar el repositorio (decidido el 2026-12-24).** Los umbrales no se configuraron.
+JaCoCo genera el informe en cada `./gradlew build`, pero ningún fallo depende de él, y el job
+`coverage` de §9 queda fuera de alcance. En el último build, el paquete `domain` superaba de sobra el
+85 % que se pedía:
+
+| Servicio | Líneas de `domain` cubiertas |
+|---|---|
+| order | 96,6 % (115/119) |
+| inventory | 97,1 % (132/136) |
+| payment | 95,8 % (91/95) |
+| notification | 100 % (40/40) |
+
+Nada impide que esas cifras bajen.
+
 ### 7.5 Carga (RNF-05, RNF-06)
 
 **Cómo quedó en la 4.5 (ADR-023).**
@@ -1007,10 +1021,20 @@ Dashboard de Grafana **versionado en el repo** (`infra/grafana/provisioning/dash
 | `lint` | `./gradlew spotlessCheck` | sí |
 | `build-test` | `./gradlew build` (unitarios + slice + integración con Testcontainers) | sí |
 | `chaos` | `./gradlew chaosTest`, detrás de `build-test` para no gastar minutos si ya falla (desde la 3.8) | sí (es la razón de ser del repo) |
-| `gitleaks` | escaneo de secretos | sí |
-| `coverage` | `jacocoTestCoverageVerification` + comentario en el PR | sí |
+| `gitleaks` | escaneo de secretos | sí *(fuera de alcance)* |
+| `coverage` | `jacocoTestCoverageVerification` + comentario en el PR | sí *(fuera de alcance)* |
 
 Extras: caché de Gradle con `gradle/actions/setup-gradle`, badges de build y cobertura en el README, `dependabot.yml`.
+
+**Cómo quedó al cerrar el repositorio (decidido el 2026-12-24).** CI corre `lint`, `build-test` y
+`chaos`. `gitleaks` y `coverage` quedan fuera de alcance:
+
+- **Secretos.** Las credenciales van por variables de entorno (invariante 9), sin escaneo
+  automático que lo compruebe.
+- **Cobertura.** Se informa, pero no se exige (§7.4).
+- **Badges.** El README lleva solo el de CI.
+
+El README lo cuenta en *Known limitations*.
 
 **Flujo de trabajo (aunque trabajes solo):** rama por tarea (`feat/outbox-publisher`), commits convencionales (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`), PR contra `main`, CI verde, *squash merge*. Quien revise tu portafolio mira el historial de PRs: es evidencia de proceso.
 
@@ -1221,12 +1245,19 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
 ## 13. Definición de terminado del repositorio
 
 - [x] `docker compose up` levanta todo y `tools/demo/demo.sh` corre los 4 flujos (4.6)
-- [ ] CI verde con los 5 jobs, badges en el README
+- ~~CI verde con los 5 jobs, badges en el README~~ Fuera de alcance (decidido el 2026-12-24). CI
+      corre tres jobs en verde: `lint`, `build-test` y `chaos`. `gitleaks` y `coverage` no se
+      hicieron, y el README lleva solo el badge de CI (§9)
 - [x] README en inglés que abre con el problema, no con el stack (4.7)
-- [ ] **Traducción a inglés de los ADRs y de las plantillas de PR/issue.** Decisión del 2026-08-22:
-      se construye todo en español (es más rápido razonar en tu idioma y evita traducir dos veces
-      lo que va a cambiar) y se traduce en una sola pasada aquí, en el Sprint 4, junto con el README.
-      `docs/PLAN.md` y `docs/AGENTS.md` se quedan en español: son documentos de trabajo, no producto.
+- ~~**Traducción a inglés de los ADRs y de las plantillas de PR/issue.**~~ Fuera de alcance
+      (decidido el 2026-12-24).
+      - **Lo que se decidió el 2026-08-22:** construir todo en español y traducir al final, en una
+        sola pasada.
+      - **Lo que se decidió al cerrar el repositorio:** no traducir. Los ADR y las plantillas se
+        quedan en español.
+      - **Lo que lo compensa:** la tabla de decisiones del README resume cada ADR en inglés.
+      - **Lo que no cambia:** `docs/PLAN.md` y `docs/AGENTS.md` siguen en español, como estaba
+        previsto.
 - [x] Diagrama C4 nivel 2 + 2 diagramas de secuencia en Mermaid (4.7)
 - [x] Tabla explícita de garantías: *at-least-once*, idempotencia, consistencia eventual acotada, y **lo que el sistema NO garantiza** (4.7)
 - [x] Sección "how I broke it": el commit con la implementación ingenua que sí duplica el efecto
@@ -1235,7 +1266,7 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
       La sección suma cinco bugs reales del historial, con enlace a su arreglo
 - [x] 9 ADRs en `docs/adr/` (4.9). Los nueve previstos, de ADR-000 a ADR-008, están escritos.
       ADR-006 (semántica de entrega) y ADR-008 (versionado) fueron los últimos. Por el camino
-      salieron 17 más: hoy hay 26
+      salieron 18 más: hoy hay 27
 - [x] Capturas de Jaeger, Grafana y resultados de k6 (4.7)
 - [x] Colección de Bruno/Postman versionada (4.8). Es de Bruno, en YAML de OpenCollection, en
       `tools/bruno/` (ADR-025): 24 requests con aserciones, que la CLI corre contra el compose sin la
@@ -1244,7 +1275,8 @@ Cada tarea lleva estimación. Al cierre de cada sprint: PR mergeado, CI verde, A
       cubre la API de order-service: el mensaje envenenado lo sigue publicando `demo.sh`
 - [ ] Video Loom de 3 minutos
 - [ ] Artículo técnico (dev.to o LinkedIn) sobre el outbox y la idempotencia
-- [ ] Cobertura de `domain` ≥ 85 %
+- [x] Cobertura de `domain` ≥ 85 %: entre el 95,8 % y el 100 % de líneas en el último build (§7.4).
+      Se cumple, pero ningún umbral lo exige, porque el job `coverage` quedó fuera de alcance
 
 ---
 
