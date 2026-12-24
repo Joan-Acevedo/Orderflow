@@ -15,7 +15,7 @@ Flyway · Testcontainers · Micrometer/OpenTelemetry → Jaeger · Prometheus + 
 
 - `libs/common-events` — DTOs de evento (records) + sobre CloudEvents. Sin Spring web ni JPA.
 - `libs/common-messaging` — outbox, `IdempotentHandler`, topología AMQP, retry/DLQ, propagación de traza.
-- `libs/common-testing` — `AbstractIntegrationTest` (Testcontainers), fixtures, helpers de Awaitility.
+- `libs/common-testing` — `AbstractIntegrationTest` (Testcontainers), fixtures, helpers de Awaitility, reglas de ArchUnit.
 - `services/{order,inventory,payment,notification}-service` — cada uno con
   `domain/` (Java puro) → `application/` (casos de uso, `@Transactional`) → `infrastructure/`.
 
@@ -39,9 +39,11 @@ Los tests de integración necesitan **Docker Desktop arrancado** (Testcontainers
 2. Todo listener pasa por `IdempotentHandler`. La marca en `processed_message` y el efecto de
    negocio comitean en la **misma** transacción.
 3. `acknowledge-mode: manual` siempre. `default-requeue-rejected: false` siempre. Nunca auto-ack.
-4. `domain/` no importa Spring, JPA, Jackson ni AMQP. Lo verifica ArchUnit.
+4. `domain/` no importa Spring, JPA, Jackson ni AMQP. Lo verifica ArchUnit: `domain/` solo depende
+   del JDK y de sí mismo (`ArquitecturaTest` de cada servicio, ADR-026).
 5. Ningún servicio accede a la BD de otro. `common-events` solo comparte DTOs de evento, jamás entidades.
-6. Cero H2. Todo test que toque SQL usa Testcontainers con Postgres real.
+6. Cero H2. Todo test que toque SQL usa Testcontainers con Postgres real. El plugin de convención
+   rechaza H2, HSQLDB y Derby en cualquier classpath (ADR-026).
 7. Las migraciones Flyway ya aplicadas son inmutables: se corrige con una nueva `V{n+1}__`.
 8. Los errores se clasifican: `Transient` → escalón de retry; `Permanent` → DLQ inmediata.
    Un JSON malformado no se reintenta.

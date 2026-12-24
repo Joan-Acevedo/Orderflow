@@ -107,6 +107,7 @@ sería un plugin más que mantener, el mismo motivo que pesó contra el retraso 
 - **Todo consumidor nuevo tiene que ser idempotente, y nada en el build lo comprueba.**
   `ListenerInvariantsVerifier` mira el ack manual y el requeue, pero no que el listener pase por
   `IdempotentHandler`. El invariante 2 depende de la revisión, y no hay reglas de ArchUnit.
+  *(Desde ADR-026 hay ArchUnit, pero solo vigila `domain/`.)*
 - **La segunda capa no es uniforme.** Debajo de `processed_message` hay un estado o una clave de
   negocio distinta en cada handler: la reserva `RELEASED` (ADR-015), `UNIQUE (order_id)` en
   reservas y pagos, las lápidas (ADR-016, ADR-017) y los eventos tardíos de la saga (ADR-011). Hoy

@@ -425,7 +425,8 @@ tools/k6/run.sh my-run     # 500 orders/min for 10 min against the compose stack
 ```
 
 CI runs `lint`, `build-test` and `chaos` on every pull request. There is no H2 anywhere: every test
-that touches SQL runs against Postgres 17 in a container.
+that touches SQL runs against Postgres 17 in a container, and the build refuses to resolve an
+embedded database.
 
 ## Repository layout
 
@@ -433,7 +434,7 @@ that touches SQL runs against Postgres 17 in a container.
 libs/
   common-events/      CloudEvents envelope, event records, ULID ids. No Spring web, no JPA
   common-messaging/   outbox, IdempotentHandler, topology, classifier, retry/DLQ, tracing
-  common-testing/     Testcontainers base class, fixtures, Awaitility helpers
+  common-testing/     Testcontainers base class, fixtures, Awaitility helpers, ArchUnit rules
 services/
   order-service/      domain/ (pure Java) → application/ (use cases) → infrastructure/
   inventory-service/
@@ -479,6 +480,7 @@ in Spanish for now, and an English pass is planned.
 | [023](docs/adr/ADR-023-carga-en-modelo-abierto-con-k6-y-la-saga-al-dia-como-umbral.md) | Load in an open model, sustained only if the saga keeps up |
 | [024](docs/adr/ADR-024-imagenes-con-dockerfile-multi-etapa-y-demo-contra-el-compose.md) | A multi-stage Dockerfile, and the demo runs against those images |
 | [025](docs/adr/ADR-025-coleccion-de-bruno-en-yaml-que-espera-a-la-saga.md) | The API collection is Bruno in YAML, and it waits for the saga before asserting |
+| [026](docs/adr/ADR-026-domain-vigilado-con-archunit-y-bases-embebidas-rechazadas-por-gradle.md) | An ArchUnit allowlist keeps `domain/` on the JDK, and Gradle rejects embedded databases |
 
 ## AI-assisted development setup
 
@@ -498,6 +500,15 @@ check part of them mechanically, and the rest is left to review and tests:
 - `verify-build` formats and compiles the main sources when a turn ends, and sends the error back if
   the build breaks.
 
+The hooks only see what the agent edits, so the build also checks two of the invariants
+([ADR-026](docs/adr/ADR-026-domain-vigilado-con-archunit-y-bases-embebidas-rechazadas-por-gradle.md)):
+
+- **`domain/` depends only on the JDK and on itself.** An ArchUnit rule enforces it in each
+  service's `ArquitecturaTest`. It is an allowlist, so it also catches the event contract or a
+  dependency on `application/`.
+- **No embedded database.** The convention plugin rejects H2, HSQLDB and Derby. If one reaches any
+  classpath, directly or transitively, Gradle refuses to resolve it.
+
 [Subagents](.claude/agents/) cover the recurring jobs: running and fixing the Testcontainers
 suite, debugging stuck messages, reviewing a diff against the invariants, writing ADRs and Flyway
 migrations. The point is not that an AI wrote code. The rules that make the system correct are
@@ -505,8 +516,6 @@ written down where a tool can enforce them.
 
 ## Known limitations and next steps
 
-- `domain/` purity is checked only by the editor hook above. The ArchUnit rule that should guard it
-  in the build is not written yet.
 - Coverage thresholds (JaCoCo) and the `gitleaks` and `coverage` CI jobs are still to come.
 - `processed_message` grows forever: `purgeOlderThan` exists and is tested, but nothing schedules
   it.
