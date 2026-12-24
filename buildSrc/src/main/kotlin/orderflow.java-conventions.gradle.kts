@@ -19,6 +19,27 @@ java {
     }
 }
 
+// Invariante 6 (RNF-10): cero bases embebidas. Con una de ellas en el classpath y sin
+// spring.datasource.url, Boot arranca contra ella sin avisar. Los classpaths de compilación,
+// ejecución y test de todos los módulos heredan de `implementation`: si H2, HSQLDB o Derby entran,
+// directa o transitivamente, Gradle no los resuelve y el build se para con este motivo (ADR-026).
+val basesEmbebidas = listOf(
+    "com.h2database:h2",
+    "org.hsqldb:hsqldb",
+    "org.apache.derby:derby",
+    "org.apache.derby:derbytools",
+)
+dependencies {
+    constraints {
+        basesEmbebidas.forEach { modulo ->
+            add("implementation", modulo) {
+                version { rejectAll() }
+                because("invariante 6: cero bases embebidas; los tests con SQL usan Postgres en Testcontainers (ADR-026)")
+            }
+        }
+    }
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     // -parameters: conserva los nombres de los parámetros en el bytecode.
