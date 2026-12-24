@@ -25,6 +25,9 @@ dependencies {
     // testcontainers, pero un cambio de scope aguas arriba rompería la compilación.
     api("com.github.docker-java:docker-java-api")
     api("org.awaitility:awaitility")
+    // ReglasDeArquitectura (ADR-026). Cada servicio las ejecuta en su ArquitecturaTest, así que el
+    // motor de JUnit 5 de ArchUnit tiene que llegarles por aquí.
+    api(libs.archunit.junit5)
     runtimeOnly("org.postgresql:postgresql")
 
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
