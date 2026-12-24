@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/actuator/health"
+  url: "{{actuatorUrl}}/actuator/health"
 
 runtime:
   assertions:

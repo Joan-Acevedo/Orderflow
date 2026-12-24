@@ -27,6 +27,7 @@ Flyway · Testcontainers · Micrometer/OpenTelemetry → Jaeger · Prometheus + 
 - Caos (lento): `./gradlew chaosTest`
 - Formato: `./gradlew spotlessApply`
 - Infra local: `docker compose -f infra/docker-compose.yml up -d`
+- Front de prueba: http://localhost:8180 (`web/`, ADR-027; los cambios se ven al recargar)
 - UI de RabbitMQ: http://localhost:15672 · Jaeger: http://localhost:16686 · Grafana: http://localhost:3000 ·
   Prometheus: http://localhost:9090 · Mailpit: http://localhost:8025
 

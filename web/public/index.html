@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrderFlow</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>OrderFlow</strong>
+    <nav aria-label="Vistas">
+      <a href="#comprar">Comprar</a>
+      <a href="#ordenes">Mis órdenes</a>
+    </nav>
+    <nav aria-label="Herramientas" id="herramientas"></nav>
+  </header>
+
+  <main>
+    <section id="vista-comprar" hidden>
+      <h1>Comprar</h1>
+      <!-- novalidate: los datos inválidos los rechaza la API, y ver ese error es parte de la prueba -->
+      <form id="compra" novalidate>
+        <div class="campos">
+          <label>Producto
+            <select id="sku"></select>
+          </label>
+          <label>Cantidad
+            <input id="cantidad" type="number" step="1" value="1">
+          </label>
+          <label>Precio por unidad (EUR)
+            <input id="precio" type="number" step="0.01" value="25.00">
+          </label>
+        </div>
+        <p id="stock" class="nota"></p>
+
+        <fieldset>
+          <legend>¿Qué pasa con el pago?</legend>
+          <div id="pagos"></div>
+          <p class="nota">El pago es simulado y el total decide el resultado. Cada opción rellena la cantidad y el precio que lo provocan.</p>
+        </fieldset>
+
+        <p id="previsto"></p>
+        <button type="submit">Comprar</button>
+        <button type="button" id="repetir" class="secundario" disabled>Repetir la misma compra</button>
+        <p class="nota">«Repetir» reenvía el formulario con la misma clave, como un doble clic o un reintento de red. No debe crear otra orden. Si antes cambias algún dato, la API lo rechaza.</p>
+      </form>
+      <div id="aviso" role="status"></div>
+      <div id="orden-comprada"></div>
+    </section>
+
+    <section id="vista-ordenes" hidden>
+      <h1>Mis órdenes</h1>
+      <p class="nota">Las compras hechas desde este navegador, la más reciente primero.</p>
+      <div id="lista"></div>
+    </section>
+
+    <section id="vista-orden" hidden>
+      <p><a href="#ordenes">← Mis órdenes</a></p>
+      <div id="orden-abierta"></div>
+    </section>
+  </main>
+  <noscript>Esta página necesita JavaScript.</noscript>
+</body>
+</html>

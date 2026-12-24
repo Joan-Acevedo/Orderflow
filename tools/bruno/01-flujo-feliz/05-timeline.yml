@@ -16,7 +16,8 @@ runtime:
         const correlacion = res.body.length > 0 ? res.body[0].event.correlationid : undefined;
         if (correlacion) {
           const etiquetas = encodeURIComponent(JSON.stringify({ "orderflow.correlation_id": correlacion }));
-          const traza = `${bru.getEnvVar("jaegerUrl")}/search?service=order-service&tags=${etiquetas}`;
+          // Sin un rango de tiempo, Jaeger responde 400
+          const traza = `${bru.getEnvVar("jaegerUrl")}/search?service=order-service&lookback=2d&tags=${etiquetas}`;
           bru.setVar("trazaJaeger", traza);
           console.log(`Traza en Jaeger: ${traza}`);
         }

@@ -217,6 +217,31 @@ services:
       <<: *salud
       test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8184/actuator/health"]
 
+  # Front de prueba (tarea 5.2, ADR-027): páginas estáticas de web/public y proxy hacia la API, el
+  # stock y la búsqueda de emails. Sin depends_on: resuelve los nombres en cada petición, y con un
+  # servicio caído la página sigue abriendo y muestra el error.
+  web:
+    image: nginx:1.30.9-alpine
+    container_name: orderflow-web
+    environment:
+      # La plantilla de nginx solo sustituye estas; sus propias variables ($uri...) no se tocan
+      NGINX_ENVSUBST_FILTER: "^ORDERFLOW_"
+      ORDERFLOW_JAEGER_UI_PORT: ${ORDERFLOW_JAEGER_UI_PORT:-16686}
+      ORDERFLOW_GRAFANA_PORT: ${ORDERFLOW_GRAFANA_PORT:-3000}
+      ORDERFLOW_MAILPIT_UI_PORT: ${ORDERFLOW_MAILPIT_UI_PORT:-8025}
+    ports:
+      - "127.0.0.1:${ORDERFLOW_WEB_PORT:-8180}:80"
+    volumes:
+      - ../web/public:/usr/share/nginx/html:ro
+      - ../web/nginx:/etc/nginx/templates:ro
+    healthcheck:
+      # 127.0.0.1 y no localhost: nginx solo escucha en IPv4
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
   # Métricas (tarea 4.3, docs/PLAN.md §8.2, ADR-021). Raspa el actuator de los cuatro servicios por la
   # red del compose (desde la 4.6) y el plugin de RabbitMQ. Las reglas de alerta y su config se montan
   # del repo; PrometheusRulesIT (e2e-tests) las valida con la misma imagen.

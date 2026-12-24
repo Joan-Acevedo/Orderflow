@@ -2,6 +2,8 @@ name: local
 variables:
   - name: baseUrl
     value: http://localhost:8181
+  - name: actuatorUrl
+    value: http://localhost:8181
   - name: jaegerUrl
     value: http://localhost:16686
   - name: customerId
