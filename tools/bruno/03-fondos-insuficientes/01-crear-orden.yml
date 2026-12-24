@@ -1,0 +1,46 @@
+info:
+  name: Crear orden a 10.77
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  headers:
+    - name: Idempotency-Key
+      value: "{{ordenSinFondosClave}}"
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "EUR",
+        "lines": [
+          { "sku": "{{sku}}", "qty": 1, "unitPrice": 10.77 }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("ordenSinFondosClave", `bruno-fondos-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+    - type: after-response
+      code: |-
+        bru.setVar("ordenSinFondos", res.body.id);
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+    - expression: res.body.status
+      operator: eq
+      value: PENDING
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Crear orden a 10.77
+
+  Los importes que terminan en `.77` son `INSUFFICIENT_FUNDS`, otro fallo permanente del
+  simulador. El camino es el de la tarjeta rechazada, con otro motivo.

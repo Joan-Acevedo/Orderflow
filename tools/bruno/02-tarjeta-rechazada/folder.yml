@@ -1,0 +1,11 @@
+info:
+  name: 2 · Tarjeta rechazada, con compensación
+  type: folder
+  seq: 2
+
+docs:
+  content: |-
+    inventory-service reserva el stock, el cobro falla y la saga lo deshace: la orden pasa por
+    `COMPENSATING`, inventory-service libera la reserva y la orden acaba en `CANCELLED` con el
+    motivo del pago (RF-09).
+  type: text/markdown

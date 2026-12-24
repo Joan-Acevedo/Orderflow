@@ -1,0 +1,10 @@
+info:
+  name: 4 · Sin stock
+  type: folder
+  seq: 4
+
+docs:
+  content: |-
+    La reserva falla y la orden se cancela directamente desde `PENDING`. No hay nada que
+    compensar: no se apartó stock y payment-service nunca recibe un evento.
+  type: text/markdown

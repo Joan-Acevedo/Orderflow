@@ -1,0 +1,26 @@
+info:
+  name: Una cola de trabajo no es una DLQ → 400
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/v1/admin/dlq/q.order.saga"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+    - expression: res.headers['content-type']
+      operator: contains
+      value: application/problem+json
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Una cola de trabajo no es una DLQ → 400
+
+  Solo se aceptan nombres que acaban en `.dlq`. Sobre una cola de trabajo, el peek devolvería a sus
+  consumidores mensajes marcados como reentregados, y el replay la vaciaría en sí misma.

@@ -1,0 +1,47 @@
+info:
+  name: Crear orden a 19.13
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  headers:
+    - name: Idempotency-Key
+      value: "{{ordenRechazadaClave}}"
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "EUR",
+        "lines": [
+          { "sku": "{{sku}}", "qty": 1, "unitPrice": 19.13 }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("ordenRechazadaClave", `bruno-rechazo-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+    - type: after-response
+      code: |-
+        bru.setVar("ordenRechazada", res.body.id);
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+    - expression: res.body.status
+      operator: eq
+      value: PENDING
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Crear orden a 19.13
+
+  El simulador de pagos decide por el importe, y los que terminan en `.13` son `CARD_DECLINED`:
+  un fallo permanente, que no mejora reintentando (ADR-010). Las reglas están en
+  `services/payment-service/src/main/resources/application.yml`.

@@ -1,0 +1,46 @@
+info:
+  name: Crear orden de 999 unidades
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  headers:
+    - name: Idempotency-Key
+      value: "{{ordenSinStockClave}}"
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "EUR",
+        "lines": [
+          { "sku": "{{sku}}", "qty": 999, "unitPrice": 1.00 }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("ordenSinStockClave", `bruno-sinstock-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+    - type: after-response
+      code: |-
+        bru.setVar("ordenSinStock", res.body.id);
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+    - expression: res.body.status
+      operator: eq
+      value: PENDING
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Crear orden de 999 unidades
+
+  Más unidades de las que hay de `SKU-001` (100 al sembrar). El importe, 999.00, no casa con
+  ninguna regla del simulador: si la reserva pasara, el cobro también.

@@ -1,0 +1,35 @@
+info:
+  name: Sin Idempotency-Key → 400
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "EUR",
+        "lines": [
+          { "sku": "{{sku}}", "qty": 1, "unitPrice": 25.00 }
+        ]
+      }
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+    - expression: res.body.detail
+      operator: contains
+      value: Idempotency-Key
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Sin Idempotency-Key → 400 (RF-06)
+
+  La clave es obligatoria: sin ella, un cliente que reintenta crearía una orden por intento.

@@ -1,0 +1,51 @@
+info:
+  name: Replay de 1 mensaje de q.order.saga.dlq
+  type: http
+  seq: 3
+  tags:
+    - modifica-broker
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/admin/dlq/q.order.saga.dlq/replay"
+  params:
+    - name: count
+      value: "1"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("devuelve como mucho un mensaje", function () {
+          expect(res.body.replayed.length).to.be.at.most(1);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.queue
+      operator: eq
+      value: q.order.saga.dlq
+    - expression: res.body.target
+      operator: eq
+      value: q.order.saga
+    - expression: res.body.interrupted
+      operator: eq
+      value: "false"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Replay de 1 mensaje (RF-10, ADR-013)
+
+  **Modifica el broker**, y por eso lleva la etiqueta `modifica-broker`: el comando de la
+  colección la excluye. Saca el primer mensaje de la DLQ y lo publica en su cola de trabajo,
+  `q.order.saga`, que es el nombre de la DLQ sin `.dlq`. `replayed` dice qué `message_id` salieron.
+
+  Es para después de arreglar la causa. Un mensaje envenenado de la demo sigue roto, así que vuelve
+  a la DLQ al primer intento, al final de la cola. Con la DLQ vacía, `replayed` sale vacío.
+
+  Si el broker falla a medias, responde `503` con lo que sí se republicó, y el resto sigue en la
+  DLQ.

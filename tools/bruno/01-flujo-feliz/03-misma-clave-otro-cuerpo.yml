@@ -1,0 +1,46 @@
+info:
+  name: Misma clave, otro cuerpo
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  headers:
+    - name: Idempotency-Key
+      value: "{{claveFeliz}}"
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "EUR",
+        "lines": [
+          { "sku": "{{sku}}", "qty": 2, "unitPrice": 25.00 }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("el detalle nombra la clave reutilizada", function () {
+          expect(res.body.detail).to.include(bru.getVar("claveFeliz"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.headers['content-type']
+      operator: contains
+      value: application/problem+json
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Misma clave, otro cuerpo → 422
+
+  La clave de la orden anterior con `qty: 2`. El servidor guarda la huella SHA-256 del cuerpo junto
+  a la clave: si no coincide, el cliente está reutilizando la clave para otra cosa. Responde `422`
+  con un ProblemDetail (RFC 9457) y no crea nada.

@@ -1,0 +1,11 @@
+info:
+  name: 1 · Flujo feliz
+  type: folder
+  seq: 1
+
+docs:
+  content: |-
+    Una orden de `SKU-001` a 25.00 llega a `CONFIRMED` sin que nadie la toque. Por el camino se ve
+    la idempotencia del POST (RF-06) y, al final, el timeline de la saga con el enlace a su traza
+    en Jaeger.
+  type: text/markdown

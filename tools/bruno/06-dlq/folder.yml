@@ -1,0 +1,18 @@
+info:
+  name: 6 · Administración de DLQ
+  type: folder
+  seq: 6
+
+docs:
+  content: |-
+    Cada cola de trabajo tiene su DLQ, sin consumidor (ADR-012). order-service, el único servicio
+    con HTTP, administra las de los cuatro: mira sin consumir y devuelve mensajes a su cola
+    (RF-10, ADR-013).
+
+    Los mensajes envenenados solo los publica `tools/demo/demo.sh`. Sin ella, sin importes por
+    encima de 5000 (`GATEWAY_TIMEOUT` agota los escalones) y sin caídas, las DLQ salen vacías.
+
+    **Replay** lleva la etiqueta `modifica-broker`, y el comando documentado la excluye.
+
+    **Sin autenticación:** vale en una máquina de desarrollo y no en otro sitio (ADR-013).
+  type: text/markdown

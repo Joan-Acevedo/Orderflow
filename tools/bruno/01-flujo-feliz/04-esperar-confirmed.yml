@@ -1,0 +1,35 @@
+info:
+  name: Esperar CONFIRMED
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/v1/orders/{{ordenFeliz}}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const { esperarDesenlace } = require("./lib/esperar");
+        await esperarDesenlace(bru, bru.interpolate("{{baseUrl}}/api/v1/orders/{{ordenFeliz}}"));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.status
+      operator: eq
+      value: CONFIRMED
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Esperar CONFIRMED (RNF-03)
+
+  inventory-service reserva el stock y payment-service cobra, cada uno al recibir su evento por
+  RabbitMQ. order-service aplica los dos eventos y la orden llega a `CONFIRMED`, normalmente en
+  algo más de un segundo.
+
+  El script previo pide la orden cada 500 ms hasta un estado terminal, con un plazo de 30 s
+  (`lib/esperar.js`). Después sale este GET.

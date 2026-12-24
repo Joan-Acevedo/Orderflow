@@ -1,0 +1,54 @@
+opencollection: 1.0.0
+
+info:
+  name: OrderFlow
+  version: "1"
+
+docs:
+  content: |-
+    # OrderFlow · la API de order-service
+
+    Recorre la API contra la pila del compose: el flujo feliz con su idempotencia, los tres
+    desenlaces fallidos de la saga, los errores de la API, la administración de las DLQ y el
+    actuator. Cada request comprueba lo que muestra, y las que demuestran un RF o un ADR lo
+    nombran en sus docs (ADR-025).
+
+    ## Antes de empezar
+
+    ```bash
+    docker compose -f infra/docker-compose.yml up -d --build --wait
+    ```
+
+    Elige el entorno **local**. Si cambiaste `ORDERFLOW_ORDER_PORT` en el compose, cambia también
+    `baseUrl`.
+
+    ## Correrla entera desde la terminal
+
+    ```bash
+    cd tools/bruno
+    npx --yes @usebruno/cli@4.4.0 run -r --env local --exclude-tags modifica-broker
+    ```
+
+    Tarda unos 5 s y sale con un código distinto de 0 si algo falla. Sin `--exclude-tags` corre
+    también el replay de la DLQ.
+
+    ## Lo asíncrono
+
+    El POST responde `201` con la orden en `PENDING`, y la saga la cierra después, por RabbitMQ.
+    Las requests **Esperar…** sondean la orden cada 500 ms en su script previo, con un plazo de
+    30 s (`lib/esperar.js`). Después sale su GET, y lo que ves es el desenlace.
+
+    ## Lo que cambia
+
+    - El flujo feliz gasta una unidad de `SKU-001`, que empieza con 100. `docker compose down -v`
+      lo resetea.
+    - **Replay** (etiqueta `modifica-broker`) devuelve el primer mensaje de `q.order.saga.dlq` a
+      su cola de trabajo. Si es un mensaje envenenado de `tools/demo/demo.sh`, vuelve a la DLQ al
+      primer intento.
+  type: text/markdown
+bundled: false
+extensions:
+  bruno:
+    ignore:
+      - node_modules
+      - .git

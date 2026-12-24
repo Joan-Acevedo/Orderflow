@@ -1,0 +1,63 @@
+info:
+  name: Crear orden
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/orders"
+  headers:
+    - name: Idempotency-Key
+      value: "{{claveFeliz}}"
+  body:
+    type: json
+    data: |-
+      {
+        "customerId": "{{customerId}}",
+        "currency": "EUR",
+        "lines": [
+          { "sku": "{{sku}}", "qty": 1, "unitPrice": 25.00 }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Una clave por envío: con una fija, la segunda corrida recibiría la orden de la primera
+        bru.setVar("claveFeliz", `bruno-feliz-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+    - type: after-response
+      code: |-
+        bru.setVar("ordenFeliz", res.body.id);
+        bru.setVar("respuestaFeliz", JSON.stringify(res.body));
+    - type: tests
+      code: |-
+        test("Location apunta a la orden creada", function () {
+          expect(res.headers.location).to.match(new RegExp(`/api/v1/orders/${res.body.id}$`));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+    - expression: res.body.id
+      operator: isDefined
+    - expression: res.body.status
+      operator: eq
+      value: PENDING
+    - expression: res.body.totalAmount
+      operator: eq
+      value: "25"
+
+settings:
+  encodeUrl: true
+
+docs: |-
+  # Crear orden (RF-01)
+
+  Responde `201` con la orden en `PENDING`. La orden, su clave de idempotencia y el evento
+  `order.created.v1` se guardan en la **misma transacción**, y el evento sale después por el
+  outbox (invariante 1, ADR-002). La respuesta es la de esa transacción: `PENDING`, aunque la saga
+  ya haya arrancado.
+
+  El script previo genera una `Idempotency-Key` nueva en cada envío y la guarda en `claveFeliz`
+  para las dos requests siguientes. El total no se manda: lo calcula el dominio.

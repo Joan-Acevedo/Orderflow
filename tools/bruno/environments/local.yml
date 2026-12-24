@@ -1,0 +1,10 @@
+name: local
+variables:
+  - name: baseUrl
+    value: http://localhost:8181
+  - name: jaegerUrl
+    value: http://localhost:16686
+  - name: customerId
+    value: c0ffee00-0000-4000-8000-000000000001
+  - name: sku
+    value: SKU-001
