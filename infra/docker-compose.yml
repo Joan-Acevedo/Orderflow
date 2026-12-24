@@ -144,7 +144,7 @@ services:
 
   # Los cuatro servicios (tarea 4.6, ADR-024), con la imagen que construye el Dockerfile de la raíz.
   # Solo order-service publica puerto: es la API. Los otros tres sirven actuator a Prometheus por la
-  # red del compose.
+  # red del compose; inventory-service, además, GET /api/v1/stock (ADR-027).
   order-service:
     <<: *servicio
     build:

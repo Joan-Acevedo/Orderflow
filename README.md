@@ -481,6 +481,7 @@ written in Spanish and are not translated. The table below sums up each decision
 | [024](docs/adr/ADR-024-imagenes-con-dockerfile-multi-etapa-y-demo-contra-el-compose.md) | A multi-stage Dockerfile, and the demo runs against those images |
 | [025](docs/adr/ADR-025-coleccion-de-bruno-en-yaml-que-espera-a-la-saga.md) | The API collection is Bruno in YAML, and it waits for the saga before asserting |
 | [026](docs/adr/ADR-026-domain-vigilado-con-archunit-y-bases-embebidas-rechazadas-por-gradle.md) | An ArchUnit allowlist keeps `domain/` on the JDK, and Gradle rejects embedded databases |
+| [027](docs/adr/ADR-027-front-de-prueba-estatico-tras-nginx-y-stock-de-solo-lectura.md) | A minimal demo UI: static files behind an nginx proxy, plus one read-only stock endpoint |
 
 ## AI-assisted development setup
 

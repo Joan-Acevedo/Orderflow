@@ -19,5 +19,8 @@ public interface StockItemRepository {
      */
     List<StockItem> lockBySkus(Collection<String> skus);
 
+    /** Todas las existencias, ordenadas por SKU y sin bloquear filas: solo para consultarlas. */
+    List<StockItem> findAllOrderedBySku();
+
     void saveAll(Collection<StockItem> items);
 }

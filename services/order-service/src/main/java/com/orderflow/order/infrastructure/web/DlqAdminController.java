@@ -23,7 +23,7 @@ import com.orderflow.messaging.dlq.ReplayResult;
 
 /**
  * Administración de las DLQ de los cuatro servicios (RF-10, ADR-013). Vive aquí porque
- * order-service es el único con HTTP; el mecanismo está en common-messaging.
+ * order-service es el que tiene la API; el mecanismo está en common-messaging.
  *
  * <p>Sin autenticación, y order-service escucha en todas las interfaces: arrancado en una red
  * compartida, cualquiera en ella lee payloads y trazas de las cuatro DLQ y puede reprocesarlas. Es

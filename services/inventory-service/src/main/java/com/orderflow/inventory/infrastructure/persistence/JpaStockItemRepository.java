@@ -3,6 +3,7 @@ package com.orderflow.inventory.infrastructure.persistence;
 import java.util.Collection;
 import java.util.List;
 
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 
 import com.orderflow.inventory.application.StockItemRepository;
@@ -24,6 +25,13 @@ public class JpaStockItemRepository implements StockItemRepository {
             return List.of();
         }
         return jpa.lockBySkus(skus).stream()
+                .map(e -> StockItem.rehydrate(e.getSku(), e.getAvailable(), e.getReserved()))
+                .toList();
+    }
+
+    @Override
+    public List<StockItem> findAllOrderedBySku() {
+        return jpa.findAll(Sort.by("sku")).stream()
                 .map(e -> StockItem.rehydrate(e.getSku(), e.getAvailable(), e.getReserved()))
                 .toList();
     }

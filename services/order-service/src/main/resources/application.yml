@@ -86,7 +86,7 @@ orderflow:
       lock-at-most-for: PT1M
       # Evita que dos réplicas con los relojes desfasados barran una detrás de otra
       lock-at-least-for: PT10S
-  # Peek y replay de las DLQ de los cuatro servicios (ADR-013): este es el único servicio con HTTP.
+  # Peek y replay de las DLQ de los cuatro servicios (ADR-013): este es el servicio con la API.
   # La API de management usa las credenciales de spring.rabbitmq, que necesitan el tag management.
   dlq:
     admin:
