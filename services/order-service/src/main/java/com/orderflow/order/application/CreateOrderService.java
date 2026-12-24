@@ -59,6 +59,6 @@ public class CreateOrderService {
                 order.currency());
         // correlationId null → este evento inicia la saga con su propio id. El contexto de traza no
         // va en el sobre: lo guarda el OutboxAppender desde el span del POST (ADR-020)
-        return EventEnvelope.of(SOURCE, "order/" + order.id(), data, null, null, null);
+        return EventEnvelope.of(SOURCE, "order/" + order.id(), data, null, null);
     }
 }

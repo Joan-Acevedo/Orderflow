@@ -176,7 +176,7 @@ class DuplicateDeliveryIT extends AbstractIntegrationTest {
                 List.of(new OrderCreatedV1.Line(sku, qty, new BigDecimal("10.00"))),
                 new BigDecimal("10.00").multiply(BigDecimal.valueOf(qty)),
                 "EUR");
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, null);
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     private int reservasDe(UUID orderId) {

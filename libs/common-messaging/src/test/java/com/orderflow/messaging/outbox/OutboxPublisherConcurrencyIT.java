@@ -132,7 +132,7 @@ class OutboxPublisherConcurrencyIT extends AbstractIntegrationTest {
                 List.of(new OrderCreatedV1.Line("SKU-1", 1, new BigDecimal("10.00"))),
                 new BigDecimal("10.00"),
                 "EUR");
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, null);
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     private int pendientes() {

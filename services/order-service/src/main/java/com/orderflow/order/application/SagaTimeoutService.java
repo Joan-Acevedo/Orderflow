@@ -120,6 +120,6 @@ public class SagaTimeoutService {
      */
     private static <T extends EventData> EventEnvelope<T> envolver(Order order, T data, String causationId) {
         return EventEnvelope.of(
-                ApplySagaEventService.SOURCE, "order/" + order.id(), data, order.correlationId(), causationId, null);
+                ApplySagaEventService.SOURCE, "order/" + order.id(), data, order.correlationId(), causationId);
     }
 }

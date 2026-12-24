@@ -140,8 +140,7 @@ class OutboxTracePropagationIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void append_dentroDeUnSpan_guardaElContextoDeEseSpanYNoElCampoDelSobre() {
-        // el sobre trae su propio traceparent: tiene que ganar el del span activo
+    void append_dentroDeUnSpan_guardaElContextoDeEseSpan() {
         Span post = escritaDentroDelPost(unEvento());
 
         assertThat(traceparentGuardado())
@@ -333,13 +332,7 @@ class OutboxTracePropagationIT extends AbstractIntegrationTest {
                 List.of(new OrderCreatedV1.Line("SKU-1", 1, new BigDecimal("10.00"))),
                 new BigDecimal("10.00"),
                 "EUR");
-        return EventEnvelope.of(
-                "/orderflow/test",
-                "order/" + orderId,
-                data,
-                null,
-                null,
-                "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     /** Los spans terminados, en el orden en que terminaron. */

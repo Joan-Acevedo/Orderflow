@@ -141,8 +141,8 @@ public class ChargePaymentService {
      * causación, el id del mensaje que se está procesando.
      */
     private <T extends EventData> void append(EventEnvelope<InventoryReservedV1> incoming, UUID orderId, T data) {
-        EventEnvelope<T> envelope = EventEnvelope.of(
-                SOURCE, "order/" + orderId, data, incoming.correlationId(), incoming.id(), incoming.traceparent());
+        EventEnvelope<T> envelope =
+                EventEnvelope.of(SOURCE, "order/" + orderId, data, incoming.correlationId(), incoming.id());
         outbox.append(envelope, AGGREGATE_TYPE, orderId.toString());
     }
 }

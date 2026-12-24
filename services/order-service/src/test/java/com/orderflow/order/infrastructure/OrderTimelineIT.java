@@ -134,7 +134,7 @@ class OrderTimelineIT extends AbstractIntegrationTest {
     }
 
     private static <T extends EventData> EventEnvelope<T> sobreDe(UUID orderId, T data) {
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaprueba-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     private static Message mensajeDe(EventEnvelope<?> sobre) {
@@ -400,6 +400,28 @@ class OrderTimelineIT extends AbstractIntegrationTest {
         publicarReservaDe(orderId);
 
         esperarEstado(orderId, "INVENTORY_RESERVED");
+        assertThat(enLaDlq()).isZero();
+    }
+
+    @Test
+    void saga_gemeloDeUnaVersionQueNoConoce_noImpideAplicarLaQueConoce() {
+        UUID orderId = crearOrden();
+        EventEnvelope<InventoryReservedV1> reserva = sobreDe(orderId, reservaDe(orderId));
+
+        // En una transición a .v2 las dos versiones de un hecho comparten id (ADR-008). La saga
+        // todavía no conoce la .v2 y la descarta. Si al descartarla marcara el id, el .v1 que llega
+        // detrás contaría como duplicado y la orden no avanzaría nunca.
+        enviarALaCola("inventory.reserved.v2", reserva.id(), "{}");
+        // El .v1 pasa por el primer escalón: así llega cuando el gemelo ya se descartó. Enviados
+        // seguidos, varios consumidores de la cola podrían procesar el .v1 antes, y un descarte
+        // que marcara no se notaría.
+        rabbit.send(
+                OrderflowTopology.EXCHANGE_RETRY,
+                OrderflowTopology.retryQueueOf(COLA, retry.tiers().get(0)),
+                mensajeDe(reserva));
+
+        esperarEstado(orderId, "INVENTORY_RESERVED");
+        assertThat(marcasDe(reserva.id())).isEqualTo(1);
         assertThat(enLaDlq()).isZero();
     }
 

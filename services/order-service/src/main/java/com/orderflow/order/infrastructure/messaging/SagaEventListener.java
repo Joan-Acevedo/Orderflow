@@ -138,13 +138,6 @@ public class SagaEventListener {
     private static <T extends EventData> SagaEventCommand comando(
             EventEnvelope<T> sobre, UUID orderId, SagaTransition transicion, String reason, String cuerpo) {
         return new SagaEventCommand(
-                sobre.type(),
-                orderId,
-                transicion,
-                reason,
-                sobre.correlationId(),
-                sobre.id(),
-                sobre.traceparent(),
-                cuerpo);
+                sobre.type(), orderId, transicion, reason, sobre.correlationId(), sobre.id(), cuerpo);
     }
 }

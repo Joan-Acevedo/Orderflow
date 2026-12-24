@@ -142,7 +142,7 @@ class RetryAndDlqIT extends AbstractIntegrationTest {
                 List.of(new InventoryReservedV1.Line("SKU-1", 1)),
                 new BigDecimal(IMPORTE_SIN_RESPUESTA),
                 "EUR");
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaprueba-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     /** Publica al exchange de negocio igual que lo haría el publicador del outbox. */

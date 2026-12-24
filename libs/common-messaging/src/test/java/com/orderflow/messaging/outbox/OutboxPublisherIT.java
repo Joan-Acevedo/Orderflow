@@ -92,7 +92,7 @@ class OutboxPublisherIT extends AbstractIntegrationTest {
                 List.of(new OrderCreatedV1.Line("SKU-1", 1, new BigDecimal("10.00"))),
                 new BigDecimal("10.00"),
                 "EUR");
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-abc-def-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     private void appendEnTx(EventEnvelope<OrderCreatedV1> envelope) {
@@ -117,7 +117,7 @@ class OutboxPublisherIT extends AbstractIntegrationTest {
         // publicador como padre de su span (OutboxTracePropagationIT, ADR-020)
         assertThat(recibido.getMessageProperties().getHeader("correlationid").toString())
                 .isEqualTo(envelope.correlationId());
-        // el sobre trae un traceparent, pero no se usa para trazar, y sin trazado no hay otro que poner
+        // sin trazado no hay contexto que poner: el sobre no lleva traza (ADR-008)
         assertThat(recibido.getMessageProperties().getHeaders()).doesNotContainKey("traceparent");
         // igualdad semántica: jsonb normaliza el texto (orden de claves) al guardarlo
         assertThat(EventJson.mapper().readTree(recibido.getBody()))

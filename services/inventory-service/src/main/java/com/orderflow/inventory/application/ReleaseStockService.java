@@ -140,12 +140,7 @@ public class ReleaseStockService {
      */
     private void append(EventEnvelope<?> incoming, UUID orderId, InventoryReleasedV1 data) {
         EventEnvelope<InventoryReleasedV1> envelope = EventEnvelope.of(
-                ReserveStockService.SOURCE,
-                "order/" + orderId,
-                data,
-                incoming.correlationId(),
-                incoming.id(),
-                incoming.traceparent());
+                ReserveStockService.SOURCE, "order/" + orderId, data, incoming.correlationId(), incoming.id());
         outbox.append(envelope, ReserveStockService.AGGREGATE_TYPE, orderId.toString());
     }
 }

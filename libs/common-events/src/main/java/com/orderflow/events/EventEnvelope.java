@@ -14,10 +14,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *   <li>{@code type}: la routing key.
  *   <li>{@code correlationid}: id del primer evento de la saga, constante en toda ella.
  *   <li>{@code causationid}: id del evento que provocó este.
- *   <li>{@code traceparent}: extensión de trazado de CloudEvents. No se usa para trazar: el contexto
- *       lo guarda el outbox y viaja en el header {@code traceparent} de AMQP (ADR-019, ADR-020). Hoy
- *       siempre es {@code null}. Si se quita o se le da un sentido, se decide con ADR-008.
  * </ul>
+ *
+ * <p>La traza no viaja en el sobre: va en el header {@code traceparent} de AMQP (ADR-019), y el
+ * outbox guarda el contexto de cada fila en {@code outbox_event.headers} (ADR-020). Un sobre que
+ * traiga la extensión {@code traceparent} de CloudEvents se lee igual: se ignora (ADR-008).
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record EventEnvelope<T extends EventData>(
@@ -31,7 +32,6 @@ public record EventEnvelope<T extends EventData>(
         @JsonProperty("dataschema") String dataSchema,
         @JsonProperty("correlationid") String correlationId,
         @JsonProperty("causationid") String causationId,
-        String traceparent,
         T data) {
 
     public static final String SPEC_VERSION = "1.0";
@@ -61,7 +61,7 @@ public record EventEnvelope<T extends EventData>(
      * null, este evento inicia la saga y su propio id pasa a ser la correlación.
      */
     public static <T extends EventData> EventEnvelope<T> of(
-            String source, String subject, T data, String correlationId, String causationId, String traceparent) {
+            String source, String subject, T data, String correlationId, String causationId) {
         String id = Ulid.generate();
         return new EventEnvelope<>(
                 SPEC_VERSION,
@@ -74,7 +74,6 @@ public record EventEnvelope<T extends EventData>(
                 schemaUriOf(data.eventType()),
                 correlationId != null ? correlationId : id,
                 causationId,
-                traceparent,
                 data);
     }
 

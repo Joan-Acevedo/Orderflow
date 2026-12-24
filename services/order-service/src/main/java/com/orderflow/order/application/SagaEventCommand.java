@@ -21,5 +21,4 @@ public record SagaEventCommand(
         String reason,
         String correlationId,
         String eventId,
-        String traceparent,
         String payloadJson) {}

@@ -93,7 +93,7 @@ class InventoryReservationIT extends AbstractIntegrationTest {
                 List.of(new OrderCreatedV1.Line(sku, qty, new BigDecimal("10.00"))),
                 new BigDecimal("10.00").multiply(BigDecimal.valueOf(qty)),
                 "EUR");
-        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null, "00-trazaprueba-01");
+        return EventEnvelope.of("/orderflow/test", "order/" + orderId, data, null, null);
     }
 
     /** Publica al exchange de negocio igual que lo haría el publicador del outbox. */
@@ -197,7 +197,6 @@ class InventoryReservationIT extends AbstractIntegrationTest {
         // la saga se sigue por la correlación, y la causación encadena con el evento de entrada
         assertThat(evento.get("correlationid").asText()).isEqualTo(orden.correlationId());
         assertThat(evento.get("causationid").asText()).isEqualTo(orden.id());
-        assertThat(evento.get("traceparent").asText()).isEqualTo("00-trazaprueba-01");
         // el efecto pasó por el IdempotentHandler: la marca comiteó con la reserva
         assertThat(marcado(orden.id())).isTrue();
         assertThat(enLaDlq()).isZero();
