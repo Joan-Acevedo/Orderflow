@@ -1,13 +1,13 @@
 # OrderFlow — Plan de desarrollo detallado
 
-> Documento de trabajo (español). El README público del repo va en **inglés**.
+> Documento de trabajo (español). El README de `main` va en **español**; la versión en inglés vive en la rama `english`.
 > Proyecto 2 de 3 del portafolio. Duración objetivo: **5 semanas · ~67 h** (13–15 h/semana).
 
 ---
 
 ## 0. La tesis del proyecto
 
-**Frase gancho (README, en inglés):**
+**Frase gancho (la del README, aquí en inglés):**
 > *"Event-driven order processing where no message is lost, none is processed twice, and failures recover on their own — proven by chaos tests that run in CI."*
 
 **El problema de ingeniería que resuelve** (esto es lo que abre el README, no la lista de tecnologías):
@@ -482,7 +482,7 @@ El orden importa: la marca y el efecto **comitean juntos**. Si el efecto falla, 
 - **A quién.** Los eventos no traen datos de contacto, y añadirlos obligaría a tocar
   `order-service`. Todos los avisos van a un buzón fijo (`ORDERFLOW_NOTIFICATION_TO`, por defecto
   `customers@orderflow.test`). El `orderId` va en el asunto y en el header `X-Orderflow-Order-Id`.
-  El texto está en inglés, como el README.
+  El texto está en inglés.
 - **La garantía.** Todo ocurre dentro de la transacción del `IdempotentHandler`:
   1. Se marca el mensaje.
   2. Se ejecuta `INSERT … ON CONFLICT DO NOTHING` en `sent_notification`, con
@@ -652,7 +652,7 @@ Más `POST /api/v1/admin/simulator` para cambiar el modo en caliente durante el 
 
 ```
 orderflow/
-├── README.md                      # inglés, es el producto
+├── README.md                      # español, es el producto (en inglés, rama `english`)
 ├── CLAUDE.md                      # reglas para el agente (ver docs/AGENTS.md)
 ├── settings.gradle.kts
 ├── build.gradle.kts               # convenciones: java 21, spotless, jacoco, test
@@ -1035,7 +1035,7 @@ Extras: caché de Gradle con `gradle/actions/setup-gradle`, badges de build y co
 - **Cobertura.** Se informa, pero no se exige (§7.4).
 - **Badges.** El README lleva solo el de CI.
 
-El README lo cuenta en *Known limitations*.
+El README lo cuenta en *Limitaciones conocidas y próximos pasos*.
 
 **Flujo de trabajo (aunque trabajes solo):** rama por tarea (`feat/outbox-publisher`), commits convencionales (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`), PR contra `main`, CI verde, *squash merge*. Quien revise tu portafolio mira el historial de PRs: es evidencia de proceso.
 
@@ -1262,14 +1262,17 @@ El diseño está en §15. Cada tarea es un PR.
 - ~~CI verde con los 5 jobs, badges en el README~~ Fuera de alcance (decidido el 2026-12-24). CI
       corre tres jobs en verde: `lint`, `build-test` y `chaos`. `gitleaks` y `coverage` no se
       hicieron, y el README lleva solo el badge de CI (§9)
-- [x] README en inglés que abre con el problema, no con el stack (4.7)
+- [x] README que abre con el problema, no con el stack (4.7). Se escribió en inglés. Desde el
+      2026-12-27 el de `main` está en español, y el de inglés se conserva en la rama `english`, que
+      **no se mergea ni se borra**: el README enlaza a ella. No se actualiza sola
 - ~~**Traducción a inglés de los ADRs y de las plantillas de PR/issue.**~~ Fuera de alcance
       (decidido el 2026-12-24).
       - **Lo que se decidió el 2026-08-22:** construir todo en español y traducir al final, en una
         sola pasada.
       - **Lo que se decidió al cerrar el repositorio:** no traducir. Los ADR y las plantillas se
         quedan en español.
-      - **Lo que lo compensa:** la tabla de decisiones del README resume cada ADR en inglés.
+      - **Lo que lo compensa:** la tabla de decisiones del README resume cada ADR en inglés
+        (desde el 2026-12-27, en la rama `english`).
       - **Lo que no cambia:** `docs/PLAN.md` y `docs/AGENTS.md` siguen en español, como estaba
         previsto.
 - [x] Diagrama C4 nivel 2 + 2 diagramas de secuencia en Mermaid (4.7)

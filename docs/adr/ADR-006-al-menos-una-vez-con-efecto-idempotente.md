@@ -60,7 +60,7 @@ la base de datos es al menos una vez.
   reordenan. Los consumidores reintentan lo que llega antes de tiempo e ignoran lo que llega tarde
   (ADR-011).
 - **"Al menos una vez" vale mientras el broker conserve su disco.** Hay un nodo y colas clásicas.
-- **En el README se dice así,** en *Guarantees* y en *What it does not guarantee*.
+- **En el README se dice así,** en *Garantías* y en *Lo que no garantiza*.
 
 ## Alternativas consideradas
 
@@ -115,7 +115,7 @@ sería un plugin más que mantener, el mismo motivo que pesó contra el retraso 
   programe a 30 días (§4.2), el replay de un mensaje más viejo pasará la marca, y la segunda capa
   será lo único que lo pare.
 - **`processed_message` crece sin límite** mientras nada llame a `purgeOlderThan`. Está en
-  *Known limitations* del README.
+  *Limitaciones conocidas* del README.
 - **El cobro se puede repetir contra el gateway.** El gateway se llama dentro de la transacción del
   consumidor. Si el proceso muere entre la autorización y el commit, la redelivery vuelve a cobrar
   con el mismo `orderId`. Un proveedor real deduplica por esa clave. El simulador no lo modela: no
@@ -148,7 +148,7 @@ sería un plugin más que mantener, el mismo motivo que pesó contra el retraso 
 
 - ADR-001, ADR-002, ADR-003, ADR-005, ADR-010 a ADR-013, ADR-015 a ADR-017, ADR-022
 - `docs/PLAN.md` §5.1 (outbox), §5.2 (idempotencia), §5.3 (retry y DLQ), §4.2 (purga)
-- `README.md` § *Guarantees* y § *What it does not guarantee*
+- `README.md` § *Garantías* y § *Lo que no garantiza*
 - RabbitMQ, *Consumer Acknowledgements and Publisher Confirms*: https://www.rabbitmq.com/docs/confirms
 - RabbitMQ, *Reliability Guide*: https://www.rabbitmq.com/docs/reliability
 - CloudEvents 1.0, atributo `id`: «Consumers MAY assume that Events with identical `source` and `id`

@@ -15,7 +15,7 @@ El repo afirma dos comprobaciones que no existen:
 - **La trazabilidad de §11 del plan** dice que RNF-10 (cero H2) lo prueba un «test de
   arquitectura». Tampoco existe.
 
-El README ya admite lo primero en *Known limitations*.
+El README ya admite lo primero en *Limitaciones conocidas*.
 
 Lo que existe es el hook `check-invariants`, que busca texto en cada fichero que Claude edita:
 `import org.springframework`, `jakarta.persistence` o `com.fasterxml` bajo `/domain/`, y
