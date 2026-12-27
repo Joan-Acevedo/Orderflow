@@ -11,7 +11,7 @@ import java.util.UUID;
  * Un aviso al cliente sobre un hito de su orden (RF-13), ya redactado. Java puro (invariante 4): no
  * sabe de eventos ni de SMTP; los adaptadores traducen el evento a esto y esto a un email.
  *
- * <p>El texto va en inglés, como el README: es lo que se ve en la demo (ADR-022). El {@code orderId}
+ * <p>El texto va en inglés: es lo que se ve en la demo (ADR-022). El {@code orderId}
  * va en el asunto para que un buzón compartido se pueda buscar por orden.
  */
 public record Notification(UUID orderId, NotificationType type, String subject, String body) {

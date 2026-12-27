@@ -58,7 +58,7 @@ El resto:
   que falla es el cierre (el QUIT), el email cuenta como enviado: reintentarlo lo duplicaría.
 - **El destinatario es fijo y configurable** (`ORDERFLOW_NOTIFICATION_TO`, por defecto
   `customers@orderflow.test`). El `orderId` va en el asunto y en el header `X-Orderflow-Order-Id`.
-  El texto está en inglés, como el README: es lo que se ve en la demo.
+  El texto está en inglés: es lo que se ve en la demo.
 - **Mailpit v1.35.1 sustituye a MailHog** en el compose y en los tests, como contenedor de
   Testcontainers.
 - **Ni outbox ni JPA.** El servicio no publica eventos: excluye las autoconfiguraciones del outbox de
