@@ -1,5 +1,9 @@
 # OrderFlow
 
+> **Español:** el README principal está en español, en la rama [`main`](https://github.com/Joan-Acevedo/Orderflow/tree/main).
+> This branch keeps the README in English. The ADRs, the plan, the code comments and the demo UI are in
+> Spanish on both branches.
+
 [![CI](https://github.com/Joan-Acevedo/Orderflow/actions/workflows/ci.yml/badge.svg)](https://github.com/Joan-Acevedo/Orderflow/actions/workflows/ci.yml)
 
 > Event-driven order processing where no message is lost, none is processed twice, and failures
