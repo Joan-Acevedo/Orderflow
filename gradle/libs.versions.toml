@@ -23,7 +23,7 @@ resilience4j = "2.3.0"
 # Cerrojo del job de timeout de saga en order-service (ADR-016). NO subir a 7.x en la línea 3.5 de
 # Boot: su POM declara Spring 7.1 y Gradle lo impondría sobre el 6.2.19 que fija el BOM. La 6.12.0
 # declara Spring 6.2.10 y el BOM gana.
-shedlock = "6.12.0"
+shedlock = "7.13.0"
 
 # Reglas de arquitectura (ADR-026). NO subir a 1.4.2+ en la línea 3.5 de Boot: declara
 # junit-platform 1.14 y Gradle la impondría sobre el 1.12.2 que fija el BOM a todos los tests.
